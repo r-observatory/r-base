@@ -1,0 +1,49 @@
+# A small R source tarball for tests. Members sit under R-<version>/ as in CRAN's.
+# A "VR" entry in `recommended` becomes VR_<ver>.tar.gz. With
+# `separate_recommended`, the recommended files go in R-<version>-recommended.tgz.
+# `defaults_in` is where the default-packages code goes, relative to src/library
+# (NULL for nowhere).
+make_r_tarball <- function(dir, version, packages, recommended = character(),
+                           vr = NULL, separate_recommended = FALSE,
+                           defaults_in = "profile/Common.R") {
+  if (!is.null(vr)) recommended <- c(recommended, VR = vr)
+  stage <- withr::local_tempdir(.local_envir = parent.frame())
+  top <- file.path(stage, paste0("R-", version))
+  lib <- file.path(top, "src", "library")
+  for (p in packages) {
+    dir.create(file.path(lib, p), recursive = TRUE)
+    writeLines(c(paste("Package:", p), "Version: @VERSION@", "Priority: base",
+                 paste("Title: The", p, "package"), "Author: R Core Team and contributors",
+                 "Maintainer: R Core Team <do-use-Contact-address@r-project.org>",
+                 "Description: Description of the package.", "License: Part of R @VERSION@",
+                 "Imports: utils", "NeedsCompilation: yes"),
+               file.path(lib, p, "DESCRIPTION.in"))
+  }
+  dir.create(file.path(lib, "profile"), recursive = TRUE)
+  dir.create(file.path(lib, "base", "R"), recursive = TRUE, showWarnings = FALSE)
+  if (!is.null(defaults_in)) writeLines(c("local({",
+               "    dp <- Sys.getenv(\"R_DEFAULT_PACKAGES\")",
+               "    if(identical(dp, \"\")) # marginally faster to do this",
+               "        dp <- c(\"datasets\", \"utils\", \"grDevices\", \"graphics\",",
+               "                \"stats\", \"methods\")",
+               "    options(defaultPackages = dp)",
+               "})"),
+             file.path(lib, defaults_in))
+  rec_dir <- if (separate_recommended) file.path(stage, "rec", "recommended") else
+    file.path(lib, "Recommended")
+  dir.create(rec_dir, recursive = TRUE)
+  for (i in seq_along(recommended)) {
+    file.create(file.path(rec_dir, sprintf("%s_%s.tar.gz", names(recommended)[i], recommended[[i]])))
+  }
+  pack <- function(path, from, members) {
+    withr::with_dir(from, utils::tar(path, members, compression = "gzip", tar = "internal"))
+    path
+  }
+  out <- file.path(dir, paste0("R-", version, ".tar.gz"))
+  pack(out, stage, paste0("R-", version))
+  if (separate_recommended) {
+    pack(file.path(dir, paste0("R-", version, "-recommended.tgz")),
+         file.path(stage, "rec"), "recommended")
+  }
+  out
+}

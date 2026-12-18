@@ -1,0 +1,44 @@
+test_that("a release gives its base packages, with R's version in place of @VERSION@", {
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("base", "stats", "translations"),
+                       recommended = c(MASS = "7.3-66", Matrix = "1.7-5"))
+  got <- read_tarball(tb, "4.6.2")
+  expect_identical(sort(got$packages$package), c("base", "stats"))     # translations is not one of the 14
+  expect_identical(got$packages$license[got$packages$package == "stats"], "Part of R 4.6.2")
+  expect_identical(got$recommended, data.frame(r_version = "4.6.2", package = c("MASS", "Matrix"),
+                                               version = c("7.3-66", "1.7-5"), stringsAsFactors = FALSE))
+  expect_identical(got$attached, c("datasets", "utils", "grDevices", "graphics", "stats", "methods"))
+})
+
+test_that("recommended packages from a separate tarball, and from a VR bundle", {
+  d <- withr::local_tempdir()
+  tb <- make_r_tarball(d, "1.4.1", "base", recommended = c(VR = "7.0-3", survival = "2.6"),
+                       separate_recommended = TRUE)
+  got <- read_tarball(tb, "1.4.1", file.path(d, "R-1.4.1-recommended.tgz"))
+  rec <- got$recommended[order(got$recommended$package, method = "radix"), ]
+  expect_identical(rec$package, c("MASS", "class", "nnet", "spatial", "survival"))
+  expect_identical(unique(rec$version[rec$package != "survival"]), "7.0-3")
+})
+
+test_that("a package's first release is the first R release that had it", {
+  # Two releases, stats4 only in the second.
+  t <- tarball_tables(list(
+    read_tarball(make_r_tarball(withr::local_tempdir(), "1.0.0", "base"), "1.0.0"),
+    read_tarball(make_r_tarball(withr::local_tempdir(), "2.0.0", c("base", "stats4")), "2.0.0")),
+    data.frame(r_version = c("1.0.0", "2.0.0"), released = c("2000-02-29", "2004-10-04"),
+               seq = 1:2, tarball = c("R-1.0.0.tgz", "R-2.0.0.tar.gz"), stringsAsFactors = FALSE))
+  p <- t$rbase_packages[order(t$rbase_packages$name), ]
+  expect_identical(p$first_r_version, c("1.0.0", "2.0.0"))
+  expect_identical(p$current_r_version, c("2.0.0", "2.0.0"))
+  expect_identical(p$attached, c(1L, 0L))   # base always, stats4 is not a default package
+})
+
+test_that("default packages come from another profile or base file when Common.R lacks them", {
+  tb <- make_r_tarball(withr::local_tempdir(), "1.9.0", "base", defaults_in = "base/R/zzz.R")
+  expect_identical(read_tarball(tb, "1.9.0")$attached,
+                   c("datasets", "utils", "grDevices", "graphics", "stats", "methods"))
+})
+
+test_that("a release that sets no default packages attaches none", {
+  tb <- make_r_tarball(withr::local_tempdir(), "1.4.1", "base", defaults_in = NULL)
+  expect_identical(read_tarball(tb, "1.4.1")$attached, character())
+})

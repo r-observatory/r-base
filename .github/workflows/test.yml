@@ -18,5 +18,6 @@ jobs:
         with:
           packages: |
             any::testthat
+            any::withr
       - name: Run unit tests
         run: Rscript tests/testthat.R

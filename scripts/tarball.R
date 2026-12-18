@@ -1,0 +1,136 @@
+# What one release tarball says: its base packages, the recommended packages
+# it ships and the packages R attaches at start-up.
+
+# The four packages that ship together in the VR bundle.
+VR_PACKAGES <- c("MASS", "class", "nnet", "spatial")
+
+PACKAGE_COLUMNS <- c("package", "r_version", "title", "description", "license", "depends",
+                     "imports", "suggests", "enhances", "needs_compilation", "author",
+                     "maintainer")
+
+# A member's path inside the R-<version>/ folder; members of the separate
+# recommended tarball keep their own path.
+member_path <- function(members) sub("^[^/]+/", "", members)
+
+extract_members <- function(path, members, exdir) {
+  if (length(members)) utils::untar(path, files = members, exdir = exdir)
+  file.path(exdir, members)
+}
+
+# One DESCRIPTION field, or NA when the file lacks it.
+dcf_field <- function(dcf, field) {
+  if (field %in% colnames(dcf)) unname(dcf[1, field]) else NA_character_
+}
+
+read_description <- function(file, r_version) {
+  dcf <- read.dcf(file)
+  text <- function(field) {
+    value <- dcf_field(dcf, field)
+    gsub("\\s+", " ", gsub("@VERSION@", r_version, value, fixed = TRUE))
+  }
+  data.frame(package = text("Package"), r_version = r_version, title = text("Title"),
+             description = text("Description"), license = text("License"),
+             depends = text("Depends"), imports = text("Imports"),
+             suggests = text("Suggests"), enhances = text("Enhances"),
+             needs_compilation = text("NeedsCompilation"), author = text("Author"),
+             maintainer = text("Maintainer"), stringsAsFactors = FALSE)
+}
+
+# The recommended packages and their versions, from the file names of the
+# <name>_<version>.tar.gz files; a VR bundle stands for its four packages.
+recommended_from_names <- function(files, r_version) {
+  files <- basename(files)
+  hit <- grepl("^[^_]+_[^_]+\\.(tar\\.gz|tgz)$", files)
+  files <- files[hit]
+  name <- sub("_.*$", "", files)
+  version <- sub("\\.(tar\\.gz|tgz)$", "", sub("^[^_]+_", "", files))
+  vr <- name == "VR"
+  out <- data.frame(r_version = rep(r_version, sum(!vr) + sum(vr) * length(VR_PACKAGES)),
+                    package = c(name[!vr], rep(VR_PACKAGES, sum(vr))),
+                    version = c(version[!vr], rep(version[vr], each = length(VR_PACKAGES))),
+                    stringsAsFactors = FALSE)
+  out <- out[order(out$package, method = "radix"), , drop = FALSE]
+  rownames(out) <- NULL
+  # Remember which rows came out of a VR bundle (only set when there is one).
+  if (any(vr)) attr(out, "bundled") <- VR_PACKAGES
+  out
+}
+
+# The packages named in a Common.R-style default-packages assignment.
+default_packages <- function(lines) {
+  text <- paste(lines, collapse = " ")
+  hit <- regmatches(text, regexpr("c\\([^()]*\"datasets\"[^()]*\\)", text))
+  if (!length(hit)) return(character())
+  gsub("\"", "", unlist(regmatches(hit, gregexpr("\"[^\"]+\"", hit))))
+}
+
+read_tarball <- function(path, r_version, recommended_path = NA) {
+  members <- utils::untar(path, list = TRUE)
+  inner <- member_path(members)
+  exdir <- tempfile("tarball")
+  dir.create(exdir)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+
+  desc <- grepl("^src/library/[^/]+/DESCRIPTION(\\.in)?$", inner)
+  desc_files <- extract_members(path, members[desc], exdir)
+  descs <- lapply(desc_files, read_description, r_version = r_version)
+  packages <- do.call(rbind, descs)
+  if (is.null(packages)) packages <- data.frame()[0, ]
+  packages <- packages[packages$package %in% BASE_PACKAGES, PACKAGE_COLUMNS, drop = FALSE]
+  packages <- packages[!duplicated(packages$package), , drop = FALSE]
+  rownames(packages) <- NULL
+
+  # Common.R first; otherwise any other file under profile/ or base/R/ that sets them.
+  attached <- character()
+  for (where in c("^src/library/profile/Common\\.R$",
+                  "^src/library/(profile|base/R)/[^/]+$")) {
+    for (file in extract_members(path, members[grepl(where, inner)], exdir)) {
+      if (!length(attached)) attached <- default_packages(readLines(file, warn = FALSE))
+    }
+  }
+
+  rec_files <- basename(members[grepl("^src/library/Recommended/[^/]+$", inner)])
+  if (!is.na(recommended_path)) {
+    rec_members <- utils::untar(recommended_path, list = TRUE)
+    rec_files <- c(rec_files, basename(rec_members))
+  }
+  list(packages = packages,
+       recommended = recommended_from_names(rec_files, r_version),
+       attached = attached)
+}
+
+# The tables the site reads. `reads` are read_tarball() results, one per row of
+# `releases` (r_version, released, seq, tarball), in the same order.
+tarball_tables <- function(reads, releases) {
+  versions <- releases$r_version
+  packages <- do.call(rbind, lapply(seq_along(reads), function(i) {
+    p <- reads[[i]]$packages
+    p$r_version <- rep(versions[[i]], nrow(p))
+    p
+  }))
+  recommended <- do.call(rbind, lapply(seq_along(reads), function(i) {
+    r <- reads[[i]]$recommended
+    r$r_version <- rep(versions[[i]], nrow(r))
+    r$bundle <- ifelse(r$package %in% attr(r, "bundled"), "VR", NA_character_)
+    r
+  }))
+
+  order_of <- match(packages$r_version, versions)
+  names_all <- unique(packages$package)
+  rows <- lapply(names_all, function(name) {
+    at <- which(packages$package == name)
+    first <- at[which.min(order_of[at])]
+    newest <- at[which.max(order_of[at])]
+    attached_in <- reads[[match(packages$r_version[newest], versions)]]$attached
+    data.frame(name = name, title = packages$title[newest],
+               description = packages$description[newest], license = packages$license[newest],
+               first_r_version = packages$r_version[first],
+               first_released = releases$released[match(packages$r_version[first], versions)],
+               attached = as.integer(name == "base" || name %in% attached_in),
+               current_r_version = packages$r_version[newest], stringsAsFactors = FALSE)
+  })
+  list(rbase_releases = releases[, c("r_version", "released", "seq", "tarball")],
+       rbase_package_releases = packages,
+       rbase_packages = do.call(rbind, rows),
+       rbase_recommended = recommended[, c("r_version", "package", "version", "bundle")])
+}

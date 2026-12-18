@@ -1,4 +1,5 @@
 library(testthat)
 source("scripts/config.R")
 source("scripts/releases.R")
+source("scripts/tarball.R")
 test_dir("tests/testthat", stop_on_failure = TRUE)
