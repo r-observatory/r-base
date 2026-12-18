@@ -35,7 +35,10 @@ test_that("a release gets one summary row per package it holds, and an ok read s
 test_that("a package the analyzer cannot read is named in the read state and has no rows", {
   tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "stats",
                        r_code = list(stats = "a <- function(x) x"))
-  withr::local_envvar(RPKG_ANALYZER_BIN = "/nonexistent/rpkg-analyzer", PATH = "")
+  # A PATH without the analyzer, but with the tools tar needs to read a .tar.gz.
+  tools_dir <- withr::local_tempdir()
+  for (tool in c("tar", "gzip")) file.symlink(Sys.which(tool), file.path(tools_dir, tool))
+  withr::local_envvar(RPKG_ANALYZER_BIN = "/nonexistent/rpkg-analyzer", PATH = tools_dir)
   got <- analyze_release(tb, "4.6.2")
   expect_identical(nrow(got$summary), 0L)
   expect_match(got$read_state$outcome, "^stats: .*was not found")
@@ -95,4 +98,11 @@ test_that("n_exports is unknown without a NAMESPACE and counted with one", {
   expect_type(got$api$n_exports, "integer")
   expect_identical(n[["stats"]], NA_integer_)
   expect_identical(n[["utils"]], 2L)
+})
+
+test_that("a file that is not a tarball stops with a message naming it", {
+  bad <- file.path(withr::local_tempdir(), "R-4.6.2.tar.gz")
+  writeLines("this is not a tarball", bad)
+  expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "R-4.6.2.tar.gz")
+  expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "could not read")
 })

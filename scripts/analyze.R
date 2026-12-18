@@ -149,9 +149,20 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
   exdir <- tempfile("release")
   dir.create(exdir)
   on.exit(unlink(exdir, recursive = TRUE, force = TRUE), add = TRUE)
-  members <- utils::untar(tarball_path, list = TRUE)
-  utils::untar(tarball_path, exdir = exdir)
-  top <- setdiff(unique(sub("/.*$", "", members)), c(".", ""))[[1L]]
+  unreadable <- function(why) {
+    stop(sprintf("could not read the R tarball %s: %s", tarball_path, why), call. = FALSE)
+  }
+  # untar() reports a failing tar as a warning; a truncated or corrupt download
+  # must stop here rather than be analysed as an empty release.
+  members <- tryCatch(utils::untar(tarball_path, list = TRUE),
+                      error = function(e) unreadable(conditionMessage(e)),
+                      warning = function(w) unreadable(conditionMessage(w)))
+  top <- setdiff(unique(sub("/.*$", "", members)), c(".", ""))
+  if (!length(top)) unreadable("it lists no members")
+  top <- top[[1L]]
+  tryCatch(utils::untar(tarball_path, exdir = exdir),
+           error = function(e) unreadable(conditionMessage(e)),
+           warning = function(w) unreadable(conditionMessage(w)))
   src_root <- file.path(exdir, top)
   present <- BASE_PACKAGES[dir.exists(file.path(src_root, "src", "library", BASE_PACKAGES))]
 
