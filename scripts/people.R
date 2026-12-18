@@ -66,7 +66,16 @@ parse_person_field <- function(field) {
   gsub("\\s+", " ", parts[nzchar(parts)])
 }
 
+# Each package's row for its newest release only.
+current_release <- function(packages) {
+  version <- numeric_version(packages$r_version, strict = FALSE)
+  newest <- vapply(split(seq_len(nrow(packages)), packages$package),
+                   function(i) i[order(version[i], decreasing = TRUE)[1]], 1L)
+  packages[sort(unname(newest)), , drop = FALSE]
+}
+
 package_authors <- function(packages) {
+  packages <- current_release(packages)
   rows <- lapply(seq_len(nrow(packages)), function(i) {
     author <- packages$author[i]
     names <- if (!is.na(author) && grepl("R Core Team and contributors worldwide", author, fixed = TRUE)) {

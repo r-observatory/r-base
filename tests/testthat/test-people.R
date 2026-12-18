@@ -72,3 +72,15 @@ test_that("the file read line by line gives the same members as one string", {
   expect_identical(parse_authors_file(strsplit(authors_text, "\n", fixed = TRUE)[[1]]),
                    parse_authors_file(authors_text))
 })
+
+test_that("only each package's newest release gives authors, whatever else is passed", {
+  maintainer <- "R Core Team <do-use-Contact-address@r-project.org>"
+  pk <- data.frame(package = "splines",
+                   r_version = c("4.6.2", "1.0", "4.5.0"),
+                   author = c("Douglas M. Bates <bates@stat.wisc.edu> and\n William N. Venables <Bill.Venables@csiro.au>",
+                              NA, "Old Person"),
+                   maintainer = c(maintainer, NA, maintainer), stringsAsFactors = FALSE)
+  got <- package_authors(pk)
+  expect_identical(paste(got$given, got$family), c("Douglas M. Bates", "William N. Venables", "R Core Team "))
+  expect_identical(got$role, c("aut", "aut", "cre"))
+})
