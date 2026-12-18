@@ -110,13 +110,15 @@ package_dir <- function(src_root, package, r_version) {
 
   # Added and removed need the release before, which one tarball does not have.
   ns_file <- file.path(dir, "NAMESPACE")
-  ns <- if (file.exists(ns_file)) {
-    parse_namespace(paste(readLines(ns_file, warn = FALSE), collapse = "\n"))
+  # No NAMESPACE (base, and every package before R 1.7) means the count is
+  # unknown, not zero.
+  n_exports <- if (file.exists(ns_file)) {
+    length(parse_namespace(paste(readLines(ns_file, warn = FALSE), collapse = "\n"))$exports)
   } else {
-    list(exports = character(0L))
+    NA_integer_
   }
   api <- data.frame(package = package, version = r_version, exports_added = NA_character_,
-                    exports_removed = NA_character_, n_exports = length(ns$exports),
+                    exports_removed = NA_character_, n_exports = as.integer(n_exports),
                     stringsAsFactors = FALSE)
   list(summary = summary, functions = functions, edges = edges, datasets = datasets,
        api = api, text = text)

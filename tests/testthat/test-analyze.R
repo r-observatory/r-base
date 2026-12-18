@@ -79,3 +79,20 @@ test_that("a release's tables write to the store, with an empty release notes ta
   expect_identical(count("rbase_api_history"), 1L)
   expect_identical(count("rbase_release_notes"), 0L)
 })
+
+test_that("n_exports is unknown without a NAMESPACE and counted with one", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("stats", "utils"),
+                       r_code = list(stats = "a <- function(x) x", utils = "b <- function() 1; c2 <- function() 2"))
+  # A NAMESPACE that exports two names, added to utils.
+  stage <- withr::local_tempdir()
+  utils::untar(tb, exdir = stage)
+  writeLines(c("export(b)", "export(c2)"), file.path(stage, "R-4.6.2/src/library/utils/NAMESPACE"))
+  out <- file.path(withr::local_tempdir(), "R-4.6.2.tar.gz")
+  withr::with_dir(stage, utils::tar(out, "R-4.6.2", compression = "gzip", tar = "internal"))
+  got <- analyze_release(out, "4.6.2")
+  n <- stats::setNames(got$api$n_exports, got$api$package)
+  expect_type(got$api$n_exports, "integer")
+  expect_identical(n[["stats"]], NA_integer_)
+  expect_identical(n[["utils"]], 2L)
+})
