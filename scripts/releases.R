@@ -1,0 +1,43 @@
+# R's releases: the tarballs CRAN lists, restricted to the versions r-hub knows.
+
+RHUB_VERSIONS_URL <- "https://api.r-hub.io/rversions/r-versions"
+
+# Every release tarball a CRAN folder listing links to, once each. The
+# -recommended tarballs and the signatures are not releases.
+release_listing <- function(html) {
+  hrefs <- unlist(regmatches(html, gregexpr('href="R-[^"/]+"', html)))
+  files <- sub('^href="', "", sub('"$', "", hrefs))
+  files <- unique(files[grepl("^R-.+\\.(tgz|tar\\.gz)$", files) &
+                          !grepl("-recommended\\.(tgz|tar\\.gz)$", files)])
+  data.frame(r_version = sub("\\.(tgz|tar\\.gz)$", "", sub("^R-", "", files)),
+             tarball = files, stringsAsFactors = FALSE)
+}
+
+# The separate -recommended tarball of a release, or NA when it has none.
+recommended_tarball <- function(html, r_version) {
+  want <- paste0("R-", r_version, "-recommended.tgz")
+  if (grepl(paste0('href="', want, '"'), html, fixed = TRUE)) want else NA_character_
+}
+
+# Listed tarballs that r-hub dates, oldest first by version number.
+r_releases <- function(listing, rhub) {
+  versions <- vapply(rhub, function(x) x$version, character(1))
+  dates <- substr(vapply(rhub, function(x) x$date, character(1)), 1, 10)
+  out <- listing[listing$r_version %in% versions, , drop = FALSE]
+  out <- out[order(numeric_version(out$r_version)), , drop = FALSE]
+  out$released <- dates[match(out$r_version, versions)]
+  out$seq <- seq_len(nrow(out))
+  rownames(out) <- NULL
+  out
+}
+
+# The one function here that uses the network: read each R-0 to R-4 folder.
+# Returns list(listing = <release_listing data.frame>, html = <character, per folder>).
+# recommended_tarball() needs the html, so it is kept alongside.
+read_listings <- function(base = CRAN_BASE) {
+  html <- vapply(paste0("R-", 0:4), function(d) {
+    paste(readLines(paste0(base, "/", d, "/"), warn = FALSE), collapse = "\n")
+  }, character(1))
+  all_html <- paste(html, collapse = "\n")
+  list(listing = release_listing(all_html), html = all_html)
+}

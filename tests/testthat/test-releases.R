@@ -1,0 +1,22 @@
+test_that("a CRAN folder listing gives each release tarball once", {
+  html <- paste('<a href="R-0.49.tgz">', '<a href="R-0.50-a1.tgz">', '<a href="R-1.4.1.tgz">',
+                '<a href="R-1.4.1-recommended.tgz">', '<a href="R-4.6.2.tar.gz">', '<a href="R-4.6.2.tar.gz.asc">')
+  expect_identical(release_listing(html), data.frame(
+    r_version = c("0.49", "0.50-a1", "1.4.1", "4.6.2"),
+    tarball = c("R-0.49.tgz", "R-0.50-a1.tgz", "R-1.4.1.tgz", "R-4.6.2.tar.gz"), stringsAsFactors = FALSE))
+  expect_identical(recommended_tarball(html, "1.4.1"), "R-1.4.1-recommended.tgz")
+  expect_identical(recommended_tarball(html, "4.6.2"), NA_character_)
+})
+
+test_that("only what r-hub lists is a release, oldest first", {
+  listing <- data.frame(r_version = c("4.6.2", "0.50-a1", "0.49", "4.10.0"),
+                        tarball = c("R-4.6.2.tar.gz", "R-0.50-a1.tgz", "R-0.49.tgz", "R-4.10.0.tar.gz"),
+                        stringsAsFactors = FALSE)
+  rhub <- list(list(version = "0.49", date = "1997-04-23T00:00:00Z"),
+               list(version = "4.6.2", date = "2026-10-29T07:13:00Z"),
+               list(version = "4.10.0", date = "2030-04-01T00:00:00Z"))
+  got <- r_releases(listing, rhub)
+  expect_identical(got$r_version, c("0.49", "4.6.2", "4.10.0"))   # numeric, not text, order
+  expect_identical(got$released, c("1997-04-23", "2026-10-29", "2030-04-01"))
+  expect_identical(got$seq, 1:3)
+})
