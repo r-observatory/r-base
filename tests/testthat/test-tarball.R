@@ -42,3 +42,48 @@ test_that("a release that sets no default packages attaches none", {
   tb <- make_r_tarball(withr::local_tempdir(), "1.4.1", "base", defaults_in = NULL)
   expect_identical(read_tarball(tb, "1.4.1")$attached, character())
 })
+
+test_that("a release with no DESCRIPTION still has the package, with NA fields", {
+  tb <- make_r_tarball(withr::local_tempdir(), "0.49", character(), bare = "base",
+                       defaults_in = NULL)
+  got <- read_tarball(tb, "0.49")
+  expect_identical(got$packages$package, "base")
+  expect_identical(got$packages$r_version, "0.49")
+  expect_true(is.na(got$packages$title))
+  expect_identical(names(got$packages), PACKAGE_COLUMNS)
+})
+
+test_that("a release with no package folders gives a zero-row packages frame", {
+  tb <- make_r_tarball(withr::local_tempdir(), "0.1.0", character(), defaults_in = NULL)
+  got <- read_tarball(tb, "0.1.0")
+  expect_identical(nrow(got$packages), 0L)
+  expect_identical(names(got$packages), PACKAGE_COLUMNS)
+})
+
+test_that("unversioned recommended links give no row beside the versioned files", {
+  tb <- make_r_tarball(withr::local_tempdir(), "1.9.1", "base",
+                       recommended = c(VR = "7.2-2", KernSmooth = "2.22-13"),
+                       unversioned = c("VR", "KernSmooth"))
+  got <- read_tarball(tb, "1.9.1")
+  expect_identical(got$recommended$package, c("KernSmooth", "MASS", "class", "nnet", "spatial"))
+  expect_false(anyNA(got$recommended$version))
+})
+
+test_that("the VR bundle's packages are marked in the recommended table", {
+  d <- withr::local_tempdir()
+  reads <- list(read_tarball(make_r_tarball(d, "1.9.1", "base",
+                                            recommended = c(VR = "7.2-2", survival = "2.6")), "1.9.1"))
+  expect_identical(reads[[1]]$bundled, c("MASS", "class", "nnet", "spatial"))
+  t <- tarball_tables(reads, data.frame(r_version = "1.9.1", released = "2004-06-21", seq = 1L,
+                                        tarball = "R-1.9.1.tgz", stringsAsFactors = FALSE))
+  rec <- t$rbase_recommended[order(t$rbase_recommended$package, method = "radix"), ]
+  expect_identical(rec$bundle, c("VR", "VR", "VR", "VR", NA))
+  expect_identical(rec$package, c("MASS", "class", "nnet", "spatial", "survival"))
+})
+
+test_that("a Latin-1 byte in the fallback file neither warns nor loses the default packages", {
+  tb <- make_r_tarball(withr::local_tempdir(), "1.9.0", "base", defaults_in = "base/R/zzz.R",
+                       latin1 = TRUE)
+  expect_no_warning(got <- read_tarball(tb, "1.9.0"))
+  expect_identical(got$attached, c("datasets", "utils", "grDevices", "graphics", "stats", "methods"))
+})

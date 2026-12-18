@@ -2,10 +2,13 @@
 # A "VR" entry in `recommended` becomes VR_<ver>.tar.gz. With
 # `separate_recommended`, the recommended files go in R-<version>-recommended.tgz.
 # `defaults_in` is where the default-packages code goes, relative to src/library
-# (NULL for nowhere).
+# (NULL for nowhere); `latin1` adds a Latin-1 byte to that file. `bare` packages
+# get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
+# become <name>.tgz links beside the versioned recommended files.
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
-                           defaults_in = "profile/Common.R") {
+                           defaults_in = "profile/Common.R", bare = character(),
+                           unversioned = character(), latin1 = FALSE) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -19,9 +22,14 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
                  "Imports: utils", "NeedsCompilation: yes"),
                file.path(lib, p, "DESCRIPTION.in"))
   }
+  for (p in bare) {
+    dir.create(file.path(lib, p), recursive = TRUE)
+    writeLines("INDEX", file.path(lib, p, "INDEX"))
+  }
   dir.create(file.path(lib, "profile"), recursive = TRUE)
-  dir.create(file.path(lib, "base", "R"), recursive = TRUE, showWarnings = FALSE)
-  if (!is.null(defaults_in)) writeLines(c("local({",
+  if (!is.null(defaults_in)) {
+    dir.create(dirname(file.path(lib, defaults_in)), recursive = TRUE, showWarnings = FALSE)
+    writeLines(c("local({",
                "    dp <- Sys.getenv(\"R_DEFAULT_PACKAGES\")",
                "    if(identical(dp, \"\")) # marginally faster to do this",
                "        dp <- c(\"datasets\", \"utils\", \"grDevices\", \"graphics\",",
@@ -29,12 +37,19 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
                "    options(defaultPackages = dp)",
                "})"),
              file.path(lib, defaults_in))
+    if (latin1) {
+      con <- file(file.path(lib, defaults_in), "ab")
+      writeBin(as.raw(c(0x23, 0x20, 0xe9, 0x0a)), con)   # "# <e acute>" in Latin-1
+      close(con)
+    }
+  }
   rec_dir <- if (separate_recommended) file.path(stage, "rec", "recommended") else
     file.path(lib, "Recommended")
   dir.create(rec_dir, recursive = TRUE)
   for (i in seq_along(recommended)) {
     file.create(file.path(rec_dir, sprintf("%s_%s.tar.gz", names(recommended)[i], recommended[[i]])))
   }
+  for (n in unversioned) file.create(file.path(rec_dir, paste0(n, ".tgz")))
   pack <- function(path, from, members) {
     withr::with_dir(from, utils::tar(path, members, compression = "gzip", tar = "internal"))
     path

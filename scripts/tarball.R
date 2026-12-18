@@ -51,17 +51,18 @@ recommended_from_names <- function(files, r_version) {
                     stringsAsFactors = FALSE)
   out <- out[order(out$package, method = "radix"), , drop = FALSE]
   rownames(out) <- NULL
-  # Remember which rows came out of a VR bundle (only set when there is one).
-  if (any(vr)) attr(out, "bundled") <- VR_PACKAGES
-  out
+  list(recommended = out, bundled = if (any(vr)) VR_PACKAGES else character())
 }
 
 # The packages named in a Common.R-style default-packages assignment.
 default_packages <- function(lines) {
+  # Bytes, since old files hold Latin-1 that is invalid in a UTF-8 locale.
   text <- paste(lines, collapse = " ")
-  hit <- regmatches(text, regexpr("c\\([^()]*\"datasets\"[^()]*\\)", text))
+  hit <- regmatches(text, regexpr("c\\([^()]*\"datasets\"[^()]*\\)", text, useBytes = TRUE),
+                    invert = FALSE)
   if (!length(hit)) return(character())
-  gsub("\"", "", unlist(regmatches(hit, gregexpr("\"[^\"]+\"", hit))))
+  gsub("\"", "", unlist(regmatches(hit, gregexpr("\"[^\"]+\"", hit, useBytes = TRUE))),
+       useBytes = TRUE)
 }
 
 read_tarball <- function(path, r_version, recommended_path = NA) {
@@ -71,19 +72,36 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
   dir.create(exdir)
   on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
 
+  # A base package is present when the tarball has any member under its folder;
+  # its DESCRIPTION (or DESCRIPTION.in) may be missing in the earliest releases.
+  folder <- sub("^src/library/([^/]+)(/.*)?$", "\\1", inner[grepl("^src/library/[^/]+", inner)])
+  present <- BASE_PACKAGES[BASE_PACKAGES %in% folder]
   desc <- grepl("^src/library/[^/]+/DESCRIPTION(\\.in)?$", inner)
   desc_files <- extract_members(path, members[desc], exdir)
   descs <- lapply(desc_files, read_description, r_version = r_version)
-  packages <- do.call(rbind, descs)
-  if (is.null(packages)) packages <- data.frame()[0, ]
-  packages <- packages[packages$package %in% BASE_PACKAGES, PACKAGE_COLUMNS, drop = FALSE]
-  packages <- packages[!duplicated(packages$package), , drop = FALSE]
+  described <- do.call(rbind, descs)
+  packages <- do.call(rbind, lapply(present, function(p) {
+    row <- if (!is.null(described)) described[described$package == p, , drop = FALSE]
+    if (is.null(row) || !nrow(row)) {
+      row <- as.data.frame(stats::setNames(as.list(rep(NA_character_, length(PACKAGE_COLUMNS))),
+                                           PACKAGE_COLUMNS), stringsAsFactors = FALSE)
+      row$package <- p
+      row$r_version <- r_version
+    }
+    row[1, , drop = FALSE]
+  }))
+  if (is.null(packages)) {
+    packages <- as.data.frame(stats::setNames(rep(list(character()), length(PACKAGE_COLUMNS)),
+                                              PACKAGE_COLUMNS), stringsAsFactors = FALSE)
+  }
+  packages <- packages[, PACKAGE_COLUMNS, drop = FALSE]
   rownames(packages) <- NULL
 
-  # Common.R first; otherwise any other file under profile/ or base/R/ that sets them.
+  # Common.R first; other files under profile/ or base/R/ only when it gives none.
   attached <- character()
   for (where in c("^src/library/profile/Common\\.R$",
                   "^src/library/(profile|base/R)/[^/]+$")) {
+    if (length(attached)) break
     for (file in extract_members(path, members[grepl(where, inner)], exdir)) {
       if (!length(attached)) attached <- default_packages(readLines(file, warn = FALSE))
     }
@@ -94,9 +112,9 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
     rec_members <- utils::untar(recommended_path, list = TRUE)
     rec_files <- c(rec_files, basename(rec_members))
   }
-  list(packages = packages,
-       recommended = recommended_from_names(rec_files, r_version),
-       attached = attached)
+  rec <- recommended_from_names(rec_files, r_version)
+  list(packages = packages, recommended = rec$recommended, attached = attached,
+       bundled = rec$bundled)
 }
 
 # The tables the site reads. `reads` are read_tarball() results, one per row of
@@ -111,7 +129,7 @@ tarball_tables <- function(reads, releases) {
   recommended <- do.call(rbind, lapply(seq_along(reads), function(i) {
     r <- reads[[i]]$recommended
     r$r_version <- rep(versions[[i]], nrow(r))
-    r$bundle <- ifelse(r$package %in% attr(r, "bundled"), "VR", NA_character_)
+    r$bundle <- ifelse(r$package %in% reads[[i]]$bundled, "VR", NA_character_)
     r
   }))
 
