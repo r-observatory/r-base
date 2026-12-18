@@ -1,0 +1,206 @@
+# Each base package at one R release, read by rpkg-analyzer into the same
+# tables bioc-code-metrics writes for Bioconductor (named rbase_*), so the
+# viewer's shared readers work for R. R releases are tarballs, so there is no
+# git walk: one call reads one release.
+
+# The folders of R's own sources that make up the base package, beside its R code.
+BASE_SOURCE_DIRS <- c("main", "nmath", "appl", "unix")
+
+# A copy of src/library/<package> from an unpacked R source tree, ready for the
+# analyzer: DESCRIPTION written from DESCRIPTION.in with @VERSION@ replaced, a
+# bare one when the release has none (R 0.49). For base, the interpreter's C
+# code (src/main, src/nmath, src/appl, src/unix) is copied in as src/main and so on.
+package_dir <- function(src_root, package, r_version) {
+  dir <- tempfile(paste0("rbase_", package, "_"))
+  dir.create(dir, recursive = TRUE)
+  from <- file.path(src_root, "src", "library", package)
+  file.copy(list.files(from, all.files = TRUE, no.. = TRUE, full.names = TRUE), dir,
+            recursive = TRUE)
+  desc <- file.path(dir, "DESCRIPTION")
+  template <- c(file.path(dir, "DESCRIPTION.in"), desc)
+  template <- template[file.exists(template)]
+  lines <- if (length(template)) {
+    readLines(template[[1L]], warn = FALSE)
+  } else {
+    c(paste("Package:", package), "Version: @VERSION@")
+  }
+  writeLines(gsub("@VERSION@", r_version, lines, fixed = TRUE), desc, useBytes = TRUE)
+  unlink(file.path(dir, "DESCRIPTION.in"))
+  if (identical(package, "base")) {
+    for (d in BASE_SOURCE_DIRS) {
+      src <- file.path(src_root, "src", d)
+      if (!dir.exists(src)) next
+      dir.create(file.path(dir, "src"), showWarnings = FALSE)
+      file.copy(src, file.path(dir, "src"), recursive = TRUE)
+    }
+  }
+  dir
+}
+
+.empty_functions_df <- function() {
+  data.frame(package = character(0L), version = character(0L), lang = character(0L),
+             name = character(0L), exported = logical(0L), file = character(0L),
+             line = integer(0L), loc = integer(0L), n_params = integer(0L),
+             cyclocomp = integer(0L), stringsAsFactors = FALSE)
+}
+
+.empty_edges_df <- function() {
+  data.frame(package = character(0L), version = character(0L), graph = character(0L),
+             from = character(0L), to = character(0L), stringsAsFactors = FALSE)
+}
+
+.empty_churn_df <- function() {
+  data.frame(package = character(0L), version = character(0L), file = character(0L),
+             added = integer(0L), deleted = integer(0L), stringsAsFactors = FALSE)
+}
+
+# Zero-row dataset frame, columns in the order of the stamped dataset rows.
+.empty_datasets_df <- function() {
+  data.frame(
+    package = character(0L), version = character(0L),
+    is_current = integer(0L), fp_algo_version = integer(0L),
+    name = character(0L), file = character(0L), internal = logical(0L),
+    format = character(0L), format_version = integer(0L),
+    compression = character(0L), class = character(0L), kind = character(0L),
+    nrow = integer(0L), ncol = integer(0L), length = integer(0L),
+    n_cols = integer(0L), n_missing_total = integer(0L),
+    schema_fp = character(0L), shape_fp = character(0L),
+    content_fp = character(0L), s4_package = character(0L),
+    confidence = character(0L), notes = character(0L),
+    columns = character(0L), row_sketch = character(0L),
+    stringsAsFactors = FALSE)
+}
+
+# One package's rows at one release, from the analyzer's metrics.
+.package_rows <- function(metrics, package, r_version, released, dir) {
+  if (is.null(metrics[["analyzer_version"]])) {
+    metrics[["analyzer_version"]] <- rpkg_analyzer_version()
+  }
+  fns <- attr(metrics, "functions")
+  eg  <- attr(metrics, "edges")
+  ds  <- attr(metrics, "datasets")
+  text <- .release_text_rows(package, r_version, attr(metrics, "dcf"), NULL,
+                             metrics[["analyzer_version"]])
+
+  metrics[["package"]]  <- package
+  metrics[["version"]]  <- r_version
+  metrics[["released"]] <- released
+  summary <- lapply(metrics, function(x) if (is.null(x) || length(x) != 1L) NA else x)
+
+  functions <- if (!is.null(fns) && nrow(fns) > 0L) {
+    data.frame(package = package, version = r_version, lang = fns$lang, name = fns$name,
+               exported = fns$exported, file = fns$file, line = fns$line, loc = fns$loc,
+               n_params = fns$n_params, cyclocomp = fns$cyclocomp, stringsAsFactors = FALSE)
+  } else {
+    .empty_functions_df()
+  }
+  edges <- if (!is.null(eg) && nrow(eg) > 0L) {
+    data.frame(package = package, version = r_version, graph = eg$graph, from = eg$from,
+               to = eg$to, stringsAsFactors = FALSE)
+  } else {
+    .empty_edges_df()
+  }
+  # is_current is for this call's release; the write marks older ones not current.
+  datasets <- if (!is.null(ds) && nrow(ds) > 0L) {
+    cbind(package = package, version = r_version, is_current = 1L,
+          fp_algo_version = FP_ALGO_VERSION, ds, stringsAsFactors = FALSE)
+  } else {
+    .empty_datasets_df()
+  }
+
+  # Added and removed need the release before, which one tarball does not have.
+  ns_file <- file.path(dir, "NAMESPACE")
+  # No NAMESPACE (base, and every package before R 1.7) means the count is
+  # unknown, not zero.
+  n_exports <- if (file.exists(ns_file)) {
+    length(parse_namespace(paste(readLines(ns_file, warn = FALSE), collapse = "\n"))$exports)
+  } else {
+    NA_integer_
+  }
+  api <- data.frame(package = package, version = r_version, exports_added = NA_character_,
+                    exports_removed = NA_character_, n_exports = as.integer(n_exports),
+                    stringsAsFactors = FALSE)
+  list(summary = summary, functions = functions, edges = edges, datasets = datasets,
+       api = api, text = text)
+}
+
+.bind_summary <- function(rows) {
+  if (!length(rows)) return(data.frame())
+  cols <- unique(unlist(lapply(rows, names)))
+  do.call(rbind, lapply(rows, function(r) {
+    row <- lapply(cols, function(cn) if (is.null(r[[cn]])) NA else r[[cn]])
+    names(row) <- cols
+    as.data.frame(row, stringsAsFactors = FALSE)
+  }))
+}
+
+#' Read every base package of one R release with rpkg-analyzer.
+#'
+#' @param tarball_path Path to the release's source tarball.
+#' @param r_version    The release's version, which is the version of each base package.
+#' @param released     The release's date, kept in the summary's `released` column.
+#' @return list(summary, functions, edges, churn, api, datasets, description_fields,
+#'   read_state), each in the shape of its bioc_* table with version = r_version.
+#'   churn is empty (a tarball has no history) and api holds n_exports only.
+#'   read_state is the one rbase_read_state row of the release: outcome "ok" when
+#'   every package present was read, otherwise each failed package with the
+#'   analyzer's error. A package that fails contributes no rows.
+analyze_release <- function(tarball_path, r_version, released = NA_character_) {
+  exdir <- tempfile("release")
+  dir.create(exdir)
+  on.exit(unlink(exdir, recursive = TRUE, force = TRUE), add = TRUE)
+  unreadable <- function(why) {
+    stop(sprintf("could not read the R tarball %s: %s", tarball_path, why), call. = FALSE)
+  }
+  # untar() reports a failing tar as a warning; a truncated or corrupt download
+  # must stop here rather than be analysed as an empty release.
+  members <- tryCatch(utils::untar(tarball_path, list = TRUE),
+                      error = function(e) unreadable(conditionMessage(e)),
+                      warning = function(w) unreadable(conditionMessage(w)))
+  top <- setdiff(unique(sub("/.*$", "", members)), c(".", ""))
+  if (!length(top)) unreadable("it lists no members")
+  top <- top[[1L]]
+  tryCatch(utils::untar(tarball_path, exdir = exdir),
+           error = function(e) unreadable(conditionMessage(e)),
+           warning = function(w) unreadable(conditionMessage(w)))
+  src_root <- file.path(exdir, top)
+  present <- BASE_PACKAGES[dir.exists(file.path(src_root, "src", "library", BASE_PACKAGES))]
+
+  limit <- .analyzer_limit()
+  read <- list()
+  failed <- character()
+  for (package in present) {
+    dir <- package_dir(src_root, package, r_version)
+    metrics <- tryCatch(
+      analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit),
+      error = function(e) e)
+    if (inherits(metrics, "condition")) {
+      failed <- c(failed, paste0(package, ": ", conditionMessage(metrics)))
+    } else {
+      read[[package]] <- .package_rows(metrics, package, r_version, released, dir)
+    }
+    unlink(dir, recursive = TRUE, force = TRUE)
+  }
+
+  stack <- function(name, empty) {
+    parts <- lapply(read, `[[`, name)
+    if (length(parts)) do.call(rbind, unname(parts)) else empty
+  }
+  text <- .release_text_collect(lapply(read, `[[`, "text"), r_version)
+  list(summary = .bind_summary(lapply(read, `[[`, "summary")),
+       functions = stack("functions", .empty_functions_df()),
+       edges = stack("edges", .empty_edges_df()),
+       churn = .empty_churn_df(),
+       api = stack("api", data.frame(package = character(0L), version = character(0L),
+                                     exports_added = character(0L),
+                                     exports_removed = character(0L),
+                                     n_exports = integer(0L), stringsAsFactors = FALSE)),
+       datasets = .rbind_datasets(lapply(read, `[[`, "datasets")) %||% .empty_datasets_df(),
+       description_fields = text$description_latest,
+       read_state = data.frame(
+         r_version = r_version,
+         read_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"),
+         analyzer_version = as.character(rpkg_analyzer_version()),
+         outcome = if (length(failed)) paste(failed, collapse = "; ") else "ok",
+         stringsAsFactors = FALSE))
+}
