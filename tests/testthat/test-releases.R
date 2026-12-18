@@ -20,3 +20,15 @@ test_that("only what r-hub lists is a release, oldest first", {
   expect_identical(got$released, c("1997-04-23", "2026-10-29", "2030-04-01"))
   expect_identical(got$seq, 1:3)
 })
+
+test_that("an alpha name r-hub lists is left out, without an error", {
+  listing <- data.frame(r_version = c("4.6.2", "0.50-a1", "0.49"),
+                        tarball = c("R-4.6.2.tar.gz", "R-0.50-a1.tgz", "R-0.49.tgz"),
+                        stringsAsFactors = FALSE)
+  rhub <- list(list(version = "0.49", date = "1997-04-23T00:00:00Z"),
+               list(version = "0.50-a1", date = "1997-06-01T00:00:00Z"),
+               list(version = "4.6.2", date = "2026-10-29T07:13:00Z"))
+  got <- expect_no_error(r_releases(listing, rhub))
+  expect_identical(got$r_version, c("0.49", "4.6.2"))
+  expect_identical(got$seq, 1:2)
+})

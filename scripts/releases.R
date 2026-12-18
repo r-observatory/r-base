@@ -19,11 +19,12 @@ recommended_tarball <- function(html, r_version) {
   if (grepl(paste0('href="', want, '"'), html, fixed = TRUE)) want else NA_character_
 }
 
-# Listed tarballs that r-hub dates, oldest first by version number.
+# Listed tarballs that r-hub dates, oldest first by version number. A release
+# is a version made only of digits and dots; alphas such as "0.50-a1" are not.
 r_releases <- function(listing, rhub) {
   versions <- vapply(rhub, function(x) x$version, character(1))
   dates <- substr(vapply(rhub, function(x) x$date, character(1)), 1, 10)
-  out <- listing[listing$r_version %in% versions, , drop = FALSE]
+  out <- listing[listing$r_version %in% versions & grepl("^[0-9.]+$", listing$r_version), , drop = FALSE]
   out <- out[order(numeric_version(out$r_version)), , drop = FALSE]
   out$released <- dates[match(out$r_version, versions)]
   out$seq <- seq_len(nrow(out))
