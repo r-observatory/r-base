@@ -1,6 +1,7 @@
 # A small R source tarball for tests. Members sit under R-<version>/ as in CRAN's.
 # A "VR" entry in `recommended` becomes VR_<ver>.tar.gz. With
 # `separate_recommended`, the recommended files go in R-<version>-recommended.tgz.
+# `r_code` is a named list: each name's text goes in src/library/<pkg>/R/code.R.
 # `defaults_in` is where the default-packages code goes, relative to src/library
 # (NULL for nowhere); `common_lines` replaces the default code written to it; `latin1` adds a Latin-1 byte to that file. `bare` packages
 # get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
@@ -8,7 +9,8 @@
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
-                           unversioned = character(), latin1 = FALSE, common_lines = NULL) {
+                           unversioned = character(), latin1 = FALSE, common_lines = NULL,
+                           r_code = list()) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -21,6 +23,10 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
                  "Description: Description of the package.", "License: Part of R @VERSION@",
                  "Imports: utils", "NeedsCompilation: yes"),
                file.path(lib, p, "DESCRIPTION.in"))
+  }
+  for (p in names(r_code)) {
+    dir.create(file.path(lib, p, "R"), recursive = TRUE, showWarnings = FALSE)
+    writeLines(r_code[[p]], file.path(lib, p, "R", "code.R"))
   }
   for (p in bare) {
     dir.create(file.path(lib, p), recursive = TRUE)
