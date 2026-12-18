@@ -7,7 +7,7 @@ LOG_FORMAT <- "--format=%x1e%H%x1f%an%x1f%aI%x1f%s%x1f%b"
 # ends at its git-svn-id line, which git-svn writes last; only the lines after
 # it are file names. A record with no such line has no revision and is dropped
 # (their number is the "dropped" attribute of the result).
-parse_git_log <- function(lines) {
+parse_git_log <- function(lines, skip = character()) {
   records <- strsplit(paste(lines, collapse = "\n"), "\x1e", fixed = TRUE)[[1]]
   records <- records[nzchar(records)]
   commits <- list()
@@ -15,6 +15,7 @@ parse_git_log <- function(lines) {
   dropped <- 0L
   for (record in records) {
     fields <- strsplit(record, "\x1f", fixed = TRUE)[[1]]
+    if (fields[1] %in% skip) next
     # A message that is only the git-svn-id line makes git call it the subject.
     rest <- if (length(fields) >= 4) paste(fields[-(1:3)], collapse = "\x1f") else ""
     rest <- strsplit(gsub("\x1f", "\n", rest, fixed = TRUE), "\n", fixed = TRUE)[[1]]
@@ -48,8 +49,28 @@ parse_git_log <- function(lines) {
   out
 }
 
+# Run git and return its output lines. system2() only sets a "status" attribute
+# when git fails, so an unattended caller would read nothing and call it "no new commits".
+git_lines <- function(args) {
+  lines <- suppressWarnings(system2("git", args, stdout = TRUE))
+  status <- attr(lines, "status")
+  if (!is.null(status) && status != 0) {
+    stop("git ", paste(args[seq_len(min(length(args), 4))], collapse = " "), " failed (status ", status, ")")
+  }
+  lines
+}
+
 # Clone the mirror without file contents (every commit and author, no blobs
 # until a path is asked for), read its log, and delete the clone.
+#
+# The log is trunk as svn has it: --first-parent leaves out the commits made on
+# branches, and --diff-merges=first-parent shows a merge as its changes to trunk,
+# which is what git-svn's merge commit of an svn merge to trunk is. --no-renames
+# lists both the old and the new path of a moved file.
+#
+# With since_date the clone is shallow, and its oldest commits are grafted roots
+# whose whole tree git lists as added. Those are skipped, as is any commit
+# authored before since_date.
 read_commits <- function(repo_url = "https://github.com/wch/r-source", since_date = NULL) {
   dir <- tempfile("r-source-")
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
@@ -57,8 +78,19 @@ read_commits <- function(repo_url = "https://github.com/wch/r-source", since_dat
             if (!is.null(since_date)) paste0("--shallow-since=", since_date), repo_url, dir)
   status <- system2("git", args)
   if (status != 0) stop("git clone of ", repo_url, " failed (status ", status, ")")
-  lines <- system2("git", c("-C", dir, "log", "trunk", LOG_FORMAT, "--name-only"), stdout = TRUE)
-  parse_git_log(enc2utf8(lines))
+  shallow_file <- file.path(dir, ".git", "shallow")
+  roots <- if (file.exists(shallow_file)) readLines(shallow_file) else character()
+  lines <- git_lines(c("-C", dir, "log", "trunk", "--first-parent", "--diff-merges=first-parent",
+                       "--no-renames", LOG_FORMAT, "--name-only"))
+  out <- parse_git_log(enc2utf8(lines), skip = roots)
+  if (!is.null(since_date)) {
+    keep <- as.Date(substr(out$commits$committed_at, 1, 10)) >= as.Date(since_date)
+    out$commits <- out$commits[keep, , drop = FALSE]
+    out$touched <- out$touched[out$touched$revision %in% out$commits$revision, , drop = FALSE]
+    rownames(out$commits) <- NULL
+    rownames(out$touched) <- NULL
+  }
+  out
 }
 
 account_names <- function(path = "data/accounts.tsv") {

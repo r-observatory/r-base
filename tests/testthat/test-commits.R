@@ -57,3 +57,84 @@ test_that("every account in the table says which of R's files confirms its name"
   expect_true(all(nzchar(a$evidence)))
   expect_false(anyDuplicated(a$account) > 0)
 })
+
+# A small svn-style history as git-svn leaves it, served over file:// (a plain path
+# would make git ignore --shallow-since).
+make_mirror <- function(dir, rebased = FALSE) {
+  git <- function(..., date = NULL) {
+    env <- if (!is.null(date)) c(paste0("GIT_AUTHOR_DATE=", date[1]), paste0("GIT_COMMITTER_DATE=", rev(date)[1]))
+    out <- system2("git", shQuote(c("-C", dir, "-c", "user.name=svn", "-c", "user.email=svn@example.org", ...)),
+                   stdout = TRUE, stderr = TRUE, env = env)
+    if (!is.null(attr(out, "status"))) stop("git failed: ", paste(out, collapse = "\n"))
+    invisible(out)
+  }
+  put <- function(path, text = "x") {
+    full <- file.path(dir, path)
+    dir.create(dirname(full), recursive = TRUE, showWarnings = FALSE)
+    writeLines(text, full)
+  }
+  msg <- function(subject, branch, n) {
+    paste0(subject, "\n\ngit-svn-id: https://svn.r-project.org/R/", branch, "@", n, " 00db46b3")
+  }
+  dir.create(dir, showWarnings = FALSE)
+  git("init", "--quiet", "--initial-branch=trunk")
+  git("config", "uploadpack.allowFilter", "true")
+  put("src/library/stats/R/a.R")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Add a", "trunk", 1), date = "2020-01-01T12:00:00Z")
+  dir.create(file.path(dir, "src/library/utils/R"), recursive = TRUE)
+  git("mv", "src/library/stats/R/a.R", "src/library/utils/R/a.R")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Move a", "trunk", 2), date = "2020-06-01T12:00:00Z")
+  git("checkout", "--quiet", "-b", "feature")
+  put("src/library/tools/R/t.R")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Feature work", "branches/feat", 3), date = "2020-07-01T12:00:00Z")
+  git("checkout", "--quiet", "trunk")
+  put("src/main/x.c")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Interpreter", "trunk", 4), date = "2020-08-01T12:00:00Z")
+  git("merge", "--quiet", "--no-ff", "feature", "-m", msg("Merge feature", "trunk", 5), date = "2020-09-01T12:00:00Z")
+  put("src/library/grid/R/g.R")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Grid", "trunk", 6), date = "2020-10-01T12:00:00Z")
+  put("src/library/stats/R/b.R")
+  git("add", "-A"); git("commit", "--quiet", "-m", msg("Stats", "trunk", 7), date = "2020-11-01T12:00:00Z")
+  if (rebased) {
+    put("src/library/stats/R/c.R")
+    git("add", "-A"); git("commit", "--quiet", "-m", msg("Rebased", "trunk", 8),
+                          date = c("2020-01-02T12:00:00Z", "2020-12-01T12:00:00Z"))
+  }
+  paste0("file://", normalizePath(dir))
+}
+
+touched_by <- function(got) split(got$touched$package, got$touched$revision)
+
+test_that("read_commits reads trunk as svn has it: merges, renames, branch commits", {
+  url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
+  got <- read_commits(url)
+  expect_identical(got$commits$revision, c(7L, 6L, 5L, 4L, 2L, 1L))
+  expect_identical(attr(got, "dropped"), 0L)
+  by <- touched_by(got)
+  expect_identical(by[["5"]], "tools")
+  expect_setequal(by[["2"]], c("stats", "utils"))
+})
+
+test_that("read_commits with since_date leaves out the shallow boundary commit", {
+  url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
+  got <- read_commits(url, since_date = "2020-08-15")
+  expect_identical(got$commits$revision, c(7L, 6L))
+  expect_identical(touched_by(got), list("6" = "grid", "7" = "stats"))
+})
+
+test_that("the only commit in the clone is the boundary, so nothing counts", {
+  url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
+  got <- read_commits(url, since_date = "2020-10-15")
+  expect_identical(got$commits$revision, integer())
+})
+
+test_that("a commit the clone includes but dated before since_date does not count", {
+  url <- make_mirror(withr::local_tempdir(pattern = "mirror-"), rebased = TRUE)
+  got <- read_commits(url, since_date = "2020-10-15")
+  expect_false(8L %in% got$commits$revision)
+  expect_identical(got$commits$revision, integer())
+})
+
+test_that("a git log that fails stops", {
+  expect_error(git_lines(c("-C", withr::local_tempdir(), "log", "trunk")), "failed")
+})
