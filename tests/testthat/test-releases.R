@@ -32,3 +32,26 @@ test_that("an alpha name r-hub lists is left out, without an error", {
   expect_identical(got$r_version, c("0.49", "4.6.2"))
   expect_identical(got$seq, 1:2)
 })
+
+test_that("a listing without recommended tarballs gives NA, in the documented column order", {
+  listing <- data.frame(r_version = c("4.6.2", "0.49"), tarball = c("R-4.6.2.tar.gz", "R-0.49.tgz"),
+                        stringsAsFactors = FALSE)
+  rhub <- list(list(version = "0.49", date = "1997-04-23T00:00:00Z"),
+               list(version = "4.6.2", date = "2026-10-29T07:13:00Z"))
+  got <- r_releases(listing, rhub)
+  expect_identical(names(got), c("r_version", "tarball", "recommended_tarball", "released", "seq"))
+  expect_identical(got$recommended_tarball, c(NA_character_, NA_character_))
+})
+
+test_that("a listing's recommended tarballs are kept", {
+  listing <- data.frame(r_version = c("4.6.2", "1.4.1"),
+                        tarball = c("R-4.6.2.tar.gz", "R-1.4.1.tgz"),
+                        recommended_tarball = c(NA, "R-1.4.1-recommended.tgz"),
+                        stringsAsFactors = FALSE)
+  rhub <- list(list(version = "1.4.1", date = "2001-12-19T00:00:00Z"),
+               list(version = "4.6.2", date = "2026-10-29T07:13:00Z"))
+  got <- r_releases(listing, rhub)
+  expect_identical(got$r_version, c("1.4.1", "4.6.2"))
+  expect_identical(got$recommended_tarball, c("R-1.4.1-recommended.tgz", NA_character_))
+  expect_identical(names(got), c("r_version", "tarball", "recommended_tarball", "released", "seq"))
+})

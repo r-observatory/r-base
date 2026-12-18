@@ -26,19 +26,24 @@ r_releases <- function(listing, rhub) {
   dates <- substr(vapply(rhub, function(x) x$date, character(1)), 1, 10)
   out <- listing[listing$r_version %in% versions & grepl("^[0-9.]+$", listing$r_version), , drop = FALSE]
   out <- out[order(numeric_version(out$r_version)), , drop = FALSE]
+  if (is.null(out$recommended_tarball)) out$recommended_tarball <- NA_character_
   out$released <- dates[match(out$r_version, versions)]
   out$seq <- seq_len(nrow(out))
+  out <- out[, c("r_version", "tarball", "recommended_tarball", "released", "seq")]
   rownames(out) <- NULL
   out
 }
 
 # The one function here that uses the network: read each R-0 to R-4 folder.
 # Returns list(listing = <release_listing data.frame>, html = <character, per folder>).
-# recommended_tarball() needs the html, so it is kept alongside.
+# The listing carries a recommended_tarball column (NA when a release has none).
 read_listings <- function(base = CRAN_BASE) {
   html <- vapply(paste0("R-", 0:4), function(d) {
     paste(readLines(paste0(base, "/", d, "/"), warn = FALSE), collapse = "\n")
   }, character(1))
   all_html <- paste(html, collapse = "\n")
-  list(listing = release_listing(all_html), html = all_html)
+  listing <- release_listing(all_html)
+  listing$recommended_tarball <- vapply(listing$r_version, recommended_tarball,
+                                        character(1), html = all_html, USE.NAMES = FALSE)
+  list(listing = listing, html = all_html)
 }
