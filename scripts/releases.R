@@ -21,13 +21,27 @@ recommended_tarball <- function(html, r_version) {
 
 # Listed tarballs that r-hub dates, oldest first by version number. A release
 # is a version made only of digits and dots; alphas such as "0.50-a1" are not.
+# r-hub drops the final ".0" of early releases ("1.3"), so versions match by
+# number, and r_version stays the tarball's own name ("1.3.0").
 r_releases <- function(listing, rhub) {
   versions <- vapply(rhub, function(x) x$version, character(1))
   dates <- substr(vapply(rhub, function(x) x$date, character(1)), 1, 10)
-  out <- listing[listing$r_version %in% versions & grepl("^[0-9.]+$", listing$r_version), , drop = FALSE]
-  out <- out[order(numeric_version(out$r_version)), , drop = FALSE]
+  plain <- grepl("^[0-9]+(\\.[0-9]+)*$", versions)
+  versions <- versions[plain]
+  dates <- dates[plain]
+  keep <- grepl("^[0-9]+(\\.[0-9]+)*$", listing$r_version)
+  out <- listing[keep, , drop = FALSE]
+  at <- vapply(out$r_version, function(v) {
+    hit <- which(numeric_version(versions) == numeric_version(v))
+    if (length(hit)) hit[[1]] else NA_integer_
+  }, integer(1), USE.NAMES = FALSE)
+  out <- out[!is.na(at), , drop = FALSE]
+  at <- at[!is.na(at)]
+  ord <- order(numeric_version(out$r_version))
+  out <- out[ord, , drop = FALSE]
+  at <- at[ord]
   if (is.null(out$recommended_tarball)) out$recommended_tarball <- NA_character_
-  out$released <- dates[match(out$r_version, versions)]
+  out$released <- dates[at]
   out$seq <- seq_len(nrow(out))
   out <- out[, c("r_version", "tarball", "recommended_tarball", "released", "seq")]
   rownames(out) <- NULL

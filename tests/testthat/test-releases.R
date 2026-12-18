@@ -55,3 +55,19 @@ test_that("a listing's recommended tarballs are kept", {
   expect_identical(got$recommended_tarball, c("R-1.4.1-recommended.tgz", NA_character_))
   expect_identical(names(got), c("r_version", "tarball", "recommended_tarball", "released", "seq"))
 })
+
+test_that("r-hub's short names (1.3) match the tarball's full name (1.3.0)", {
+  listing <- data.frame(r_version = c("4.6.2", "1.3.0", "1.0.0"),
+                        tarball = c("R-4.6.2.tar.gz", "R-1.3.0.tgz", "R-1.0.0.tgz"),
+                        recommended_tarball = c(NA, "R-1.3.0-recommended.tgz", NA),
+                        stringsAsFactors = FALSE)
+  rhub <- list(list(version = "1.3", date = "2001-06-22T00:00:00Z"),
+               list(version = "4.6.2", date = "2026-10-29T07:13:00Z"),
+               list(version = "1.0", date = "2000-02-29T00:00:00Z"),
+               list(version = "3.2.4-revised", date = "2016-03-16T00:00:00Z"))
+  got <- r_releases(listing, rhub)
+  expect_identical(got$r_version, c("1.0.0", "1.3.0", "4.6.2"))
+  expect_identical(got$released, c("2000-02-29", "2001-06-22", "2026-10-29"))
+  expect_identical(got$recommended_tarball, c(NA, "R-1.3.0-recommended.tgz", NA))
+  expect_identical(got$seq, 1:3)
+})
