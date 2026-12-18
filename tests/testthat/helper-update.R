@@ -1,0 +1,78 @@
+# A stand-in for the outside world of run_update(): CRAN's listing, r-hub, the
+# tarballs, doc/AUTHORS, the commits and the analyser. Nothing here uses the network.
+
+FAKE_AUTHORS <- c(
+  "R is a project ... The R Core Team is currently consisting of", "",
+  "Alice Smith", "Bob Jones", "",
+  "plus Carol White up to March 2020 and Dan Brown up to May 2019.")
+
+# `releases` are the versions CRAN lists. `exports` maps a version to the names the
+# analyser finds exported (default "f"). `commits` is how many commits trunk has.
+# `downloaded()` lists the tarballs fetched so far, `since()` the since_date each
+# commits() call was given.
+fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
+                    commits = 0L, exports = list()) {
+  dir <- withr::local_tempdir(.local_envir = parent.frame())
+  log <- new.env()
+  log$files <- character()
+  log$since <- list()
+  listing <- data.frame(r_version = releases, tarball = paste0("R-", releases, ".tar.gz"),
+                        recommended_tarball = NA_character_, stringsAsFactors = FALSE)
+  rhub <- lapply(seq_along(releases), function(i) {
+    list(version = releases[[i]], date = sprintf("2020-01-%02dT00:00:00Z", i))
+  })
+  list(
+    listings = function() list(listing = listing, html = ""),
+    rhub = function() rhub,
+    download = function(file) {
+      log$files <- c(log$files, file)
+      make_r_tarball(dir, sub("^R-(.*)\\.tar\\.gz$", "\\1", file), packages)
+    },
+    authors_text = function() FAKE_AUTHORS,
+    accounts = function() data.frame(account = "ripley", name = "Brian Ripley",
+                                     stringsAsFactors = FALSE),
+    commits = function(since_date) {
+      log$since <- c(log$since, list(since_date))
+      i <- seq_len(commits)
+      list(commits = data.frame(revision = i, sha = sprintf("sha%d", i),
+                                committed_at = sprintf("2026-12-%02dT10:00:00+00:00", 10L + i),
+                                account = rep("ripley", length(i)), subject = rep("fix", length(i)),
+                                stringsAsFactors = FALSE),
+           touched = data.frame(revision = i, package = rep("stats", length(i)),
+                                stringsAsFactors = FALSE))
+    },
+    analyzer = function(path, r_version, released = NA) {
+      if (r_version %in% analyzer_fails) stop("cannot read this release")
+      fns <- exports[[r_version]] %||% "f"
+      each <- function(f) do.call(rbind, lapply(packages, f))
+      ds <- .empty_datasets_df()[1, ]
+      ds$name <- "d"; ds$file <- "data/d.rda"; ds$internal <- FALSE; ds$class <- "data.frame"
+      ds$kind <- "table"; ds$confidence <- "exact"; ds$content_fp <- paste0("cf", r_version)
+      ds$schema_fp <- "sf"; ds$nrow <- 1L; ds$ncol <- 1L; ds$columns <- "[]"
+      list(summary = each(function(p) data.frame(package = p, version = r_version,
+                                                 released = released, loc_r = 1L,
+                                                 stringsAsFactors = FALSE)),
+           functions = each(function(p) data.frame(
+             package = p, version = r_version, lang = "R", name = fns, exported = TRUE,
+             file = "R/code.R", line = 1L, loc = 1L, n_params = 0L, cyclocomp = 1L,
+             stringsAsFactors = FALSE)),
+           edges = .empty_edges_df(), churn = .empty_churn_df(),
+           api = each(function(p) data.frame(package = p, version = r_version,
+                                             exports_added = NA_character_,
+                                             exports_removed = NA_character_,
+                                             n_exports = length(fns), stringsAsFactors = FALSE)),
+           datasets = each(function(p) cbind(package = p, version = r_version, is_current = 1L,
+                                             fp_algo_version = FP_ALGO_VERSION, ds,
+                                             stringsAsFactors = FALSE)),
+           description_fields = each(function(p) data.frame(
+             package = p, version = r_version, field = "RoxygenNote",
+             value = paste0("v", r_version), value_truncated = 0L, stringsAsFactors = FALSE)),
+           read_state = data.frame(r_version = r_version, read_at = "2026-12-17T00:00:00Z",
+                                   analyzer_version = "stub", outcome = "ok",
+                                   stringsAsFactors = FALSE))
+    },
+    downloaded = function() log$files,
+    since = function() log$since)
+}
+
+update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))

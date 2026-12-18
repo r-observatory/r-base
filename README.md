@@ -22,3 +22,23 @@ reads. It is 0.49, R's first release: a live check with analyzer 0.5.2 read ever
 package present in 0.49 (base), 1.0.0 (base, splines), 2.0.0 (12 packages) and 4.6.2 (all
 14), with no failures. Releases before `FIRST_ANALYSED` would get release rows but no
 code rows; none do today. The releases between those four were not each read.
+
+## The daily run
+
+`.github/workflows/update.yml` runs `scripts/update.R` every day at 06:00 UTC (the origin also
+starts it on time; see the guard job) and publishes `r-base.db` and `manifest.json` on the
+rolling `current` release, only when the database changed.
+
+A run downloads the prior `r-base.db`, brings R Core (`rbase_core_members`), the accounts and
+the commits up to date, then reads the releases that have no `rbase_read_state` row, oldest
+first, at most 40. Per-release rows (`rbase_releases`, `rbase_package_releases`,
+`rbase_recommended`) accumulate across runs; `rbase_packages` and `rbase_authors` are rebuilt
+from all stored releases each run, so a run that reads only a newer release keeps each
+package's first release. A release the analyser fails on is recorded in `rbase_read_state` and
+is not read again. `manifest.json` says `complete` once no release is left unread; until then,
+dispatch the workflow again, one run at a time.
+
+Per package, `rbase_api_history.exports_added` and `exports_removed` compare the exported
+function names with the previous analysed release (NA for the first). `rbase_description_fields`
+holds only each package's newest release. `rbase_attached` (pipeline state, like
+`rbase_read_state`) keeps the packages each release attaches, to rebuild `rbase_packages`.

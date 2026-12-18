@@ -1,0 +1,121 @@
+query <- function(out, sql) {
+  con <- update_db(out)
+  on.exit(DBI::dbDisconnect(con))
+  DBI::dbGetQuery(con, sql)
+}
+
+test_that("a run reads only the releases it has not read, oldest first, within its budget", {
+  io <- fake_io(releases = c("4.5.0", "4.5.1", "4.6.2"))
+  out <- withr::local_tempdir()
+  expect_identical(run_update(io, out, budget_releases = 2L)$remaining, 1L)
+  expect_identical(io$downloaded(), c("R-4.5.0.tar.gz", "R-4.5.1.tar.gz"))
+  run_update(io, out, budget_releases = 2L)
+  expect_identical(io$downloaded(), c("R-4.5.0.tar.gz", "R-4.5.1.tar.gz", "R-4.6.2.tar.gz"))
+  expect_identical(run_update(io, out)$changed, FALSE)        # nothing new: the database is not republished
+})
+
+test_that("a release the analyser fails on is recorded and not tried every day", {
+  io <- fake_io(releases = "0.49", analyzer_fails = "0.49")
+  out <- withr::local_tempdir()
+  run_update(io, out)
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))
+  on.exit(DBI::dbDisconnect(con))
+  expect_match(DBI::dbGetQuery(con, "SELECT outcome FROM rbase_read_state")$outcome, "analyser")
+  expect_identical(DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM rbase_releases")$n, 1L)
+  run_update(io, out)
+  expect_identical(io$downloaded(), "R-0.49.tar.gz")
+})
+
+test_that("a commit seen in two runs is stored once", {
+  io <- fake_io(releases = "4.6.2", commits = 2L)
+  out <- withr::local_tempdir()
+  run_update(io, out); run_update(io, out)
+  con <- DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))
+  on.exit(DBI::dbDisconnect(con))
+  expect_identical(DBI::dbGetQuery(con, "SELECT COUNT(*) n FROM rbase_commits")$n, 2L)
+})
+
+test_that("commits are read from a week before the newest stored one, all of them the first time", {
+  io <- fake_io(releases = "4.6.2", commits = 3L)
+  out <- withr::local_tempdir()
+  run_update(io, out); run_update(io, out)
+  expect_null(io$since()[[1]])
+  expect_identical(io$since()[[2]], as.Date("2026-12-13") - 7)     # newest is 2026-12-13
+  expect_identical(query(out, "SELECT COUNT(*) n FROM rbase_commit_packages")$n, 3L)
+})
+
+test_that("R Core, the accounts and the packages' authors are written", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = "4.6.2"), out)
+  core <- query(out, "SELECT name, status FROM rbase_core_members ORDER BY name")
+  expect_identical(core$status[core$name %in% c("Alice Smith", "Bob Jones")], c("current", "current"))
+  expect_identical(sum(core$status == "former"), 2L)
+  expect_identical(query(out, "SELECT account FROM rbase_accounts")$account, "ripley")
+  expect_true("R Core Team" %in% query(out, "SELECT given FROM rbase_authors")$given)
+})
+
+test_that("a later run reading only a newer release keeps each package's first release", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = "4.5.0"), out)
+  io <- fake_io(releases = c("4.5.0", "4.6.2"))
+  run_update(io, out)
+  expect_identical(io$downloaded(), "R-4.6.2.tar.gz")
+  p <- query(out, "SELECT name, first_r_version, current_r_version FROM rbase_packages ORDER BY name")
+  expect_identical(p$first_r_version, c("4.5.0", "4.5.0"))
+  expect_identical(p$current_r_version, c("4.6.2", "4.6.2"))
+  expect_identical(query(out, "SELECT COUNT(*) n FROM rbase_package_releases")$n, 4L)
+})
+
+test_that("exports added and removed come from the previous analysed release", {
+  out <- withr::local_tempdir()
+  io <- fake_io(releases = c("4.5.0", "4.6.2"), packages = "stats",
+                exports = list("4.5.0" = c("a", "b"), "4.6.2" = c("b", "c")))
+  run_update(io, out)
+  api <- query(out, "SELECT version, exports_added, exports_removed FROM rbase_api_history ORDER BY version")
+  expect_true(is.na(api$exports_added[1]))
+  expect_identical(api$exports_added[2], '["c"]')
+  expect_identical(api$exports_removed[2], '["a"]')
+})
+
+test_that("only a package's newest release is current in its datasets", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = "4.6.2", packages = "stats"), out)
+  run_update(fake_io(releases = c("4.5.0", "4.6.2"), packages = "stats"), out)   # reads 4.5.0 after 4.6.2
+  d <- query(out, "SELECT version, is_current FROM rbase_dataset_versions ORDER BY version")
+  expect_identical(d$version, c("4.5.0", "4.6.2"))
+  expect_identical(d$is_current, c(0L, 1L))
+})
+
+test_that("reading an older release does not overwrite a newer one's description fields", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = "4.6.2", packages = "stats"), out)
+  run_update(fake_io(releases = c("4.5.0", "4.6.2"), packages = "stats"), out)
+  f <- query(out, "SELECT version, value FROM rbase_description_fields")
+  expect_identical(f$version, "4.6.2")
+  expect_identical(f$value, "v4.6.2")
+})
+
+test_that("a release before the first analysed one has release rows and no code rows", {
+  out <- withr::local_tempdir()
+  io <- fake_io(releases = c("0.20", "4.6.2"), packages = "stats")
+  run_update(io, out)
+  expect_identical(query(out, "SELECT COUNT(*) n FROM rbase_releases")$n, 2L)
+  expect_identical(query(out, "SELECT version FROM rbase_code_summary")$version, "4.6.2")
+  expect_match(query(out, "SELECT outcome FROM rbase_read_state WHERE r_version = '0.20'")$outcome,
+               "not analysed")
+})
+
+test_that("the manifest names the database, and says when every release has been read", {
+  out <- withr::local_tempdir()
+  io <- fake_io(releases = c("4.5.0", "4.6.2"))
+  run_update(io, out, budget_releases = 1L)
+  m <- jsonlite::read_json(file.path(out, "manifest.json"))
+  expect_identical(m$db_filename, "r-base.db")
+  expect_equal(m$db_bytes, file.size(file.path(out, "r-base.db")))
+  expect_identical(m$db_sha256, digest::digest(file = file.path(out, "r-base.db"), algo = "sha256"))
+  expect_identical(m$tables$rbase_releases, 1L)
+  expect_false(m$complete)
+  expect_true(nzchar(m$generated_at))
+  run_update(io, out)
+  expect_true(jsonlite::read_json(file.path(out, "manifest.json"))$complete)
+})

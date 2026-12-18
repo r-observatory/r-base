@@ -1,0 +1,187 @@
+name: Update r-base
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: r-base-update
+  cancel-in-progress: false
+
+env:
+  RPKG_ANALYZER_VERSION: v0.5.2
+
+jobs:
+  # GitHub has been starting schedules many hours late, so the observe.rstats.dev
+  # origin also starts this workflow on time, with workflow_dispatch
+  # (ops/scheduler in r-observatory/data). A scheduled run that arrives after
+  # one of those has done the work stands down here, so the work runs once.
+  # When the origin is down there is no on-time run, and the late scheduled run
+  # does the work as it always did.
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          SELF: ${{ github.run_id }}
+          # The crons the origin also starts, separated by semicolons, and how
+          # recent its run must be for a late scheduled one to stand down: a
+          # little under the gap between this workflow's runs.
+          TAKEN_OVER: "0 6 * * *"
+          WITHIN_MIN: "1380"
+        run: |
+          set -euo pipefail
+          decide() { echo "proceed=$1" >> "$GITHUB_OUTPUT"; echo "$2"; exit 0; }
+          [ "$EVENT" = schedule ] || decide true "Started by $EVENT, so it runs."
+          case ";$TAKEN_OVER;" in
+            *";$SCHEDULE;"*) ;;
+            *) decide true "The '$SCHEDULE' cron is not started off GitHub, so it runs." ;;
+          esac
+          # Fail OPEN. Standing down only saves a duplicate run, so an Actions
+          # API blip must not be what throws a run away.
+          since=$(date -u -d "-$WITHIN_MIN minutes" +%Y-%m-%dT%H:%M:%SZ)
+          ONTIME=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow update.yml \
+                     --event workflow_dispatch --created ">=$since" --limit 50 \
+                     --json databaseId,status,conclusion \
+                     --jq "[.[] | select(.databaseId != $SELF) | select(.status != \"completed\" or .conclusion == \"success\")] | length" \
+                     2>/dev/null) || ONTIME=""
+          case "$ONTIME" in
+            ''|*[!0-9]*) decide true "Could not read the run history, so it runs rather than risk the slot." ;;
+          esac
+          if [ "$ONTIME" -gt 0 ]; then
+            decide false "A run started off GitHub since $since has done or is doing this work, so this late one stands down."
+          fi
+          decide true "No run started off GitHub since $since, so it runs."
+
+  update:
+    needs: guard
+    if: ${{ !cancelled() && needs.guard.outputs.proceed != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v7
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "release"
+          use-public-rspm: true
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::RSQLite
+            any::DBI
+            any::jsonlite
+            any::digest
+            any::testthat
+            any::withr
+
+      - name: Install rpkg-analyzer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin" /tmp/rpkg
+          gh release download "$RPKG_ANALYZER_VERSION" --repo r-observatory/rpkg-analyzer \
+            --pattern 'rpkg-analyzer-linux-x86_64.tar.gz*' --dir /tmp/rpkg
+          (cd /tmp/rpkg && sha256sum -c rpkg-analyzer-linux-x86_64.tar.gz.sha256)
+          tar -xzf /tmp/rpkg/rpkg-analyzer-linux-x86_64.tar.gz -C "$HOME/.local/bin"
+          chmod +x "$HOME/.local/bin/rpkg-analyzer"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "RPKG_ANALYZER_BIN=$HOME/.local/bin/rpkg-analyzer" >> "$GITHUB_ENV"
+          "$HOME/.local/bin/rpkg-analyzer" --version
+
+      - name: Run unit tests
+        run: Rscript tests/testthat.R
+
+      - name: Download the prior database
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          # The first run has no release and so no database. A release that exists
+          # without one is the same case; a download that fails on an existing
+          # asset is not, and stops the run rather than start the history over.
+          ASSETS=""
+          if gh release view current >/dev/null 2>&1; then
+            ASSETS=$(gh release view current --json assets -q '.assets[].name')
+          fi
+          if grep -qx r-base.db <<<"$ASSETS"; then
+            gh release download current --pattern r-base.db --dir out
+          else
+            echo "No prior r-base.db; this run starts the history."
+          fi
+
+      - name: Build r-base.db
+        run: Rscript scripts/update.R out
+
+      # Uploaded once per run, and only when the database differs from the prior one.
+      # scripts/publish.R uploads each file under a temporary name, checks it, deletes
+      # the old asset and renames the upload.
+      - name: Publish to the "current" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          CHANGED=$(jq -r '.changed' out/manifest.json)
+          if ! gh release view current >/dev/null 2>&1; then
+            gh release create current --target "$GITHUB_SHA" --title "r-base (rolling)" \
+              --notes "Rolling database of the packages that ship with R: releases, authors, R Core, commits and code." --latest
+            CHANGED=true
+          fi
+          if [ "$CHANGED" = "true" ]; then
+            Rscript scripts/publish.R out
+          else
+            echo "Nothing changed; the release is left as it is."
+          fi
+          echo "complete: $(jq -r '.complete' out/manifest.json)" >> "$GITHUB_STEP_SUMMARY"
+
+  keepalive:
+    # GitHub disables a public repository's scheduled workflows after 60 days
+    # without repository activity. Publishing a release does not count and a
+    # commit does, so this commits a timestamp. It is its own job so a failed or
+    # timed-out update still keeps the schedule alive.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    # The work takes seconds; the rest is headroom for a slow runner start.
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Update last run timestamp
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for _ in 1 2 3; do
+            # Decide against main as it is now, not the commit this run started
+            # from, so a re-run, a queued run or a push that lands meanwhile
+            # finds the newer commit and stops here instead of conflicting.
+            git fetch --depth=1 origin main
+            git reset --hard FETCH_HEAD
+            # A commit a day is far inside the 60-day window, so skip when main
+            # already has a commit from the last 20 hours.
+            if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -lt 72000 ]; then
+              echo "main already has a commit from the last 20 hours"
+              exit 0
+            fi
+            echo "Last updated: $(date -u +'%Y-%m-%d %H:%M:%S UTC')" > last-updated.txt
+            git add last-updated.txt
+            git commit -m "chore: update last run time"
+            git push origin HEAD:main && exit 0
+            sleep 10
+          done
+          exit 1
