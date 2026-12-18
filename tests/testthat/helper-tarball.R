@@ -2,13 +2,13 @@
 # A "VR" entry in `recommended` becomes VR_<ver>.tar.gz. With
 # `separate_recommended`, the recommended files go in R-<version>-recommended.tgz.
 # `defaults_in` is where the default-packages code goes, relative to src/library
-# (NULL for nowhere); `latin1` adds a Latin-1 byte to that file. `bare` packages
+# (NULL for nowhere); `common_lines` replaces the default code written to it; `latin1` adds a Latin-1 byte to that file. `bare` packages
 # get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
 # become <name>.tgz links beside the versioned recommended files.
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
-                           unversioned = character(), latin1 = FALSE) {
+                           unversioned = character(), latin1 = FALSE, common_lines = NULL) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -29,7 +29,7 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
   dir.create(file.path(lib, "profile"), recursive = TRUE)
   if (!is.null(defaults_in)) {
     dir.create(dirname(file.path(lib, defaults_in)), recursive = TRUE, showWarnings = FALSE)
-    writeLines(c("local({",
+    writeLines(if (!is.null(common_lines)) common_lines else c("local({",
                "    dp <- Sys.getenv(\"R_DEFAULT_PACKAGES\")",
                "    if(identical(dp, \"\")) # marginally faster to do this",
                "        dp <- c(\"datasets\", \"utils\", \"grDevices\", \"graphics\",",

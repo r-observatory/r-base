@@ -65,6 +65,23 @@ default_packages <- function(lines) {
        useBytes = TRUE)
 }
 
+# Quoted names inside a string such as `"a", "b"`.
+quoted_names <- function(text) {
+  gsub("\"", "", unlist(regmatches(text, gregexpr("\"[^\"]+\"", text, useBytes = TRUE))),
+       useBytes = TRUE)
+}
+
+# The default packages as Common.R has set them: the first uncommented
+# `dp <- c(...)`, which may span lines; failing that the packages `require()`d
+# there (R 1.6 and earlier); otherwise none.
+common_defaults <- function(lines) {
+  text <- paste(lines[!grepl("^\\s*#", lines, useBytes = TRUE)], collapse = " ")
+  dp <- regmatches(text, regexpr("\\bdp\\s*<-\\s*c\\([^()]*\\)", text, useBytes = TRUE))
+  if (length(dp)) return(quoted_names(dp))
+  req <- regmatches(text, gregexpr("require\\(\\s*\"[^\"]+\"", text, useBytes = TRUE))[[1]]
+  quoted_names(req)
+}
+
 read_tarball <- function(path, r_version, recommended_path = NA) {
   members <- utils::untar(path, list = TRUE)
   inner <- member_path(members)
@@ -99,10 +116,13 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
 
   # Common.R first; other files under profile/ or base/R/ only when it gives none.
   attached <- character()
-  for (where in c("^src/library/profile/Common\\.R$",
-                  "^src/library/(profile|base/R)/[^/]+$")) {
-    if (length(attached)) break
-    for (file in extract_members(path, members[grepl(where, inner)], exdir)) {
+  for (file in extract_members(path, members[grepl("^src/library/profile/Common\\.R$", inner)], exdir)) {
+    attached <- common_defaults(readLines(file, warn = FALSE))
+  }
+  if (!length(attached)) {
+    others <- members[grepl("^src/library/(profile|base/R)/[^/]+$", inner) &
+                        !grepl("Common\\.R$", inner)]
+    for (file in extract_members(path, others, exdir)) {
       if (!length(attached)) attached <- default_packages(readLines(file, warn = FALSE))
     }
   }

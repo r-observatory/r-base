@@ -87,3 +87,41 @@ test_that("a Latin-1 byte in the fallback file neither warns nor loses the defau
   expect_no_warning(got <- read_tarball(tb, "1.9.0"))
   expect_identical(got$attached, c("datasets", "utils", "grDevices", "graphics", "stats", "methods"))
 })
+
+test_that("default packages are read in each form Common.R has used", {
+  attached <- function(version, lines) {
+    read_tarball(make_r_tarball(withr::local_tempdir(), version, "base", common_lines = lines),
+                 version)$attached
+  }
+  # R 1.7.1: one line, then a commented-out one that must be ignored.
+  expect_identical(attached("1.7.1", c(
+    "local({dp <- as.vector(Sys.getenv(\"R_DEFAULT_PACKAGES\"))",
+    "       if(identical(dp, \"\")) # marginally faster to do this",
+    "           dp <- c(\"ts\", \"nls\", \"modreg\", \"mva\", \"ctest\", \"methods\")",
+    "#           dp <- c(\"methods\", \"ctest\")",
+    "       options(defaultPackages = dp)})")),
+    c("ts", "nls", "modreg", "mva", "ctest", "methods"))
+  # R 1.9.1: one line.
+  expect_identical(attached("1.9.1", c(
+    "local({dp <- as.vector(Sys.getenv(\"R_DEFAULT_PACKAGES\"))",
+    "       if(identical(dp, \"\")) # marginally faster to do methods last",
+    "           dp <- c(\"utils\", \"graphics\", \"stats\", \"methods\")",
+    "       else if(identical(dp, \"NULL\")) dp <- character(0)",
+    "       options(defaultPackages = dp)})")),
+    c("utils", "graphics", "stats", "methods"))
+  # R 2.0.0: over two lines.
+  expect_identical(attached("2.0.0", c(
+    "local({dp <- as.vector(Sys.getenv(\"R_DEFAULT_PACKAGES\"))",
+    "       if(identical(dp, \"\")) # marginally faster to do methods last",
+    "           dp <- c(\"datasets\", \"utils\", \"grDevices\", \"graphics\",",
+    "                   \"stats\", \"methods\")",
+    "       options(defaultPackages = dp)})")),
+    c("datasets", "utils", "grDevices", "graphics", "stats", "methods"))
+  # R 1.5.1: no dp; require() calls.
+  expect_identical(attached("1.5.1", c(
+    ".First.sys <- function() {",
+    "    for(pkg in getOption(\"defaultPackages\")) require(pkg, quietly = TRUE)",
+    "    require(\"ctest\", quietly = TRUE)",
+    "}")),
+    "ctest")
+})
