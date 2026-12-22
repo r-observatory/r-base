@@ -279,12 +279,14 @@ publish_release <- function(out_dir, repo, tag = PUBLISH_TAG, gh = gh_cli, attem
     }
     rid <- with_retries(function() release_id(gh, repo, tag), attempts, pause)
     assets <- with_retries(function() list_release_assets(gh, repo, rid), attempts, pause)
+    # First, because it says how to finish a swap that stopped half way. The published
+    # database is not under its name then, and the checks below would blame this run's.
+    clear_leftover_uploads(gh, repo, assets, PUBLISH_FILES)
     if (isTRUE(manifest$changed)) {
       check_no_release_lost(gh, repo, tag, assets, paths[1L], attempts, pause)
     } else {
       check_describes_published(assets, manifest)
     }
-    clear_leftover_uploads(gh, repo, assets, PUBLISH_FILES)
     unlink(stage, recursive = TRUE)
     dir.create(stage, recursive = TRUE)
     for (i in seq_along(files)) {

@@ -33,7 +33,6 @@ upload_call <- function(out, temp) {
 }
 delete_call <- function(id) paste("api -X DELETE", asset_api(id))
 rename_call <- function(id, name) sprintf("api -X PATCH %s -f name=%s", asset_api(id), name)
-writes <- function(calls) grep("^release (upload|create) | -X (DELETE|PATCH) ", calls, value = TRUE)
 same_file <- function(a, b) identical(file_sha256(a), file_sha256(b))
 
 test_that("no download pattern in use matches a temporary name", {
@@ -213,6 +212,16 @@ test_that("an upload left without its final asset stops the run before any write
   expect_length(writes(gh$calls()), 0L)
   expect_match(r$log, "Nothing was changed", fixed = TRUE)
   expect_match(r$log, sprintf("gh api -X PATCH %s -f name=%s", asset_api(502), PUB_DB), fixed = TRUE)
+})
+
+test_that("the run after an unfinished swap says so, though it read only the start of the history", {
+  # Without r-base.db on the release that run starts over, with the 40 oldest releases.
+  gh <- local_fake_gh(c(old_release(146L)["manifest.json"], list("incoming-r-base.db.part" = "only copy")))
+  r <- publish(local_out(40L))
+  expect_identical(r$status, 1L)
+  expect_length(writes(gh$calls()), 0L)
+  expect_match(r$log, sprintf("gh api -X PATCH %s -f name=%s", asset_api(502), PUB_DB), fixed = TRUE)
+  expect_false(grepl("40 releases", r$log, fixed = TRUE))
 })
 
 test_that("a half made upload left without its final asset is never offered as the file", {

@@ -126,6 +126,9 @@ local_fake_gh <- function(assets = list(), fail = character(0), states = list(),
 
 no_pause <- function(n) invisible(NULL)
 
+# The calls to gh that change the release.
+writes <- function(calls) grep("^release (upload|create) | -X (DELETE|PATCH) ", calls, value = TRUE)
+
 # The messages of `expr` as one string, and its value.
 with_log <- function(expr) {
   log <- new.env()
