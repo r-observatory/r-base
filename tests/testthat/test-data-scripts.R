@@ -63,6 +63,18 @@ test_that("a script that cannot be run says why, and the others keep their objec
   for (f in c("old.R", "gone.R", "none.R", "quits.R")) expect_length(got$made[[f]], 0L)
 })
 
+test_that("objects are saved in format 2, which their fingerprints rest on", {
+  # Saved in format 3, factor(1:10) and R's own dataset sleep hold the same values, and the
+  # analyser gives them another fingerprint.
+  dir <- withr::local_tempdir()
+  writeLines("a <- factor(1:10)", file.path(dir, "a.R"))
+  out <- withr::local_tempdir()
+  expect_identical(run_data_scripts(file.path(dir, "a.R"), out), NA_character_)
+  con <- gzfile(file.path(out, "0001.rda"), "rb")
+  withr::defer(close(con))
+  expect_identical(rawToChar(readBin(con, "raw", 5L)), "RDX2\n")
+})
+
 test_that("a script whose objects cannot be saved was not run", {
   dir <- withr::local_tempdir()
   writeLines("a <- 1", file.path(dir, "a.R"))
