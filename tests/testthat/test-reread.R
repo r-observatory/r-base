@@ -236,3 +236,101 @@ test_that("an outcome stays on one line, inside the summary's code block", {
   expect_true("R 4.5.0: a b ''' c" %in% readLines(path))
   expect_no_error(write_summary("", out, 0L))
 })
+
+# A history whose release 4.6.2 keeps datasets as scripts, read by the real analyser. The same
+# tarball is read each time; set_mode() says what iris.R and state.R do when they are run: "ok",
+# or "error" or "hang" for the scripts named.
+local_script_history <- function(env = parent.frame()) {
+  mode <- withr::local_tempfile(.local_envir = env)
+  set_mode <- function(iris = "ok", state = "ok") writeLines(c(iris, state), mode)
+  first <- function(line) {
+    sprintf("switch(readLines('%s')[%d], error = stop('broken'), hang = repeat Sys.sleep(1))", mode, line)
+  }
+  tarball <- tarball_of("4.6.2", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/R/a.R" = "a <- function() 1",
+    "src/library/datasets/data/iris.R" = c(first(1L), "iris <- data.frame(x = 1:3)"),
+    "src/library/datasets/data/state.R" = c(first(2L), "state.abb <- c('OH', 'UT')", "state.area <- c(1, 2)"),
+    "src/library/datasets/data/rock.tab" = c("area peri", "1 2")), env = env)
+  io <- fake_io(releases = "4.6.2", env = env)
+  io$download <- function(file) {
+    path <- tempfile(fileext = ".tar.gz")
+    file.copy(tarball, path)
+    path
+  }
+  io$analyzer <- analyze_release
+  gh <- local_fake_gh(released = FALSE, env = env)
+  list(gh = gh, set_mode = set_mode, run = function(...) run_steps(io, ...))
+}
+# The published datasets: how many rows or values each has, NA for one without values.
+published_sizes <- function(gh) {
+  con <- DBI::dbConnect(RSQLite::SQLite(), gh$path(PUB_DB))
+  on.exit(DBI::dbDisconnect(con))
+  got <- DBI::dbGetQuery(con, "SELECT v.name, COALESCE(c.nrow, c.length) AS n FROM rbase_dataset_versions v
+                               LEFT JOIN rbase_dataset_contents c USING (content_id) ORDER BY v.name")
+  stats::setNames(got$n, got$name)
+}
+WITH_VALUES <- c(iris = 3L, rock = 1L, state.abb = 2L, state.area = 2L)
+
+test_that("a re-read in which a script fails costs its dataset no values", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  h <- local_script_history()
+  h$set_mode()
+  expect_identical(h$run()$status, RAN)
+  expect_identical(published_sizes(h$gh), WITH_VALUES)
+
+  h$set_mode(iris = "error")
+  run <- expect_nothing_published(h$gh, h$run(reread = "4.6.2"))
+  expect_identical(named_in(run$summary), "R 4.6.2")
+  expect_match(run$summary, "\nR 4.6.2: [^\n]*no values any more for datasets::iris;")
+  # The two objects of state.R, which would have left the list for a dataset named state.
+  h$set_mode(state = "error")
+  run <- expect_nothing_published(h$gh, h$run(reread = "4.6.2"))
+  expect_match(run$summary, "no values any more for datasets::state.abb, datasets::state.area;", fixed = TRUE)
+  expect_identical(published_sizes(h$gh), WITH_VALUES)
+
+  h$set_mode()
+  expect_identical(h$run(reread = "4.6.2")$status, RAN)
+  expect_identical(published_sizes(h$gh), WITH_VALUES)
+})
+
+test_that("a re-read in which a script runs out of time costs its dataset no values", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  h <- local_script_history()
+  h$set_mode()
+  expect_identical(h$run()$status, RAN)
+  h$set_mode(iris = "hang")
+  .local_global("DATA_SCRIPT_SECONDS", 30L)
+  run <- expect_nothing_published(h$gh, h$run(reread = "4.6.2"))
+  expect_match(run$summary, "no values any more for datasets::iris;", fixed = TRUE)
+  expect_match(run$log, "data/iris.R (it took more than 30 seconds)", fixed = TRUE, all = FALSE)
+})
+
+test_that("a script that fails on a first read, or that never gave values, stops no run", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  h <- local_script_history()
+  h$set_mode(iris = "error", state = "error")
+  without <- c(iris = NA, rock = 1L, state = NA)
+  expect_identical(h$run()$status, RAN)
+  expect_identical(published_sizes(h$gh), without)
+  expect_length(jsonlite::fromJSON(h$gh$text(PUB_MAN))$analyser_failures, 0L)
+  expect_identical(h$run(reread = "4.6.2")$status, RAN)
+  expect_identical(published_sizes(h$gh), without)
+  # One of them gets its values, and the other may stay without.
+  h$set_mode(iris = "error")
+  expect_identical(h$run(reread = "4.6.2")$status, RAN)
+  expect_identical(published_sizes(h$gh), c(iris = NA, WITH_VALUES[-1L]))
+})
+
+test_that("a release read before scripts were run gets its values from a re-read", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  h <- local_script_history()
+  h$set_mode()
+  local({
+    .local_global("measure_data_scripts", function(datasets, ...) list(datasets = datasets, not_run = character()))
+    expect_identical(h$run()$status, RAN)
+  })
+  expect_identical(published_sizes(h$gh), c(iris = NA, rock = 1L, state = NA))
+  expect_identical(h$run(reread = "4.6.2")$status, RAN)
+  expect_identical(published_sizes(h$gh), WITH_VALUES)
+  expect_true(jsonlite::fromJSON(h$gh$text(PUB_MAN))$complete)
+})

@@ -107,7 +107,6 @@ test_that("a file that is not a tarball stops with a message naming it", {
   expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "could not read")
 })
 
-TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")
 RD <- c("\\name{abline}", "\\alias{abline}", "\\title{Lines}", "\\examples{", "abline()", "}")
 offered_of <- function(got, package) jsonlite::fromJSON(got$offered$names[got$offered$package == package])
 

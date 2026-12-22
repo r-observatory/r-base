@@ -81,3 +81,6 @@ tarball_of <- function(version, files, env = parent.frame()) {
   withr::with_dir(stage, utils::tar(out, paste0("R-", version), compression = "gzip", tar = "internal"))
   out
 }
+
+# A src/main/names.c with one primitive, which every release needs for base.
+TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")

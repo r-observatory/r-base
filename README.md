@@ -74,7 +74,9 @@ reads.
 
 A re-read succeeds, or the run publishes nothing. When a release in `reread` cannot be
 downloaded, or the analyser fails on one that has code stored, on the whole of it or on one
-package, its stored rows are left alone. The run still tries the rest of the list, then stops.
+package, its stored rows are left alone. The same goes for a release in which a dataset kept as an
+R script has values stored and the new read gives it none. The run still tries the rest of the
+list, then stops.
 The job summary names every release that failed and why. Take those out of `reread` and run the
 workflow again. A release with no code stored has nothing to lose: if the analyser fails on it
 again, the failure is recorded again and the run goes on.
@@ -192,8 +194,8 @@ These stay without values: `content_id` is NULL, and the dataset is still listed
 
 - A script that can't be run, because its syntax is too old, a function is missing or its time is
   up. Its row is the analyser's own, with `confidence` `needs_r`. This isn't a failure of the
-  analyser. The log names such scripts in one line per release, with the reason. No release up to
-  4.6.2 has one.
+  analyser, but it stops a re-read when the dataset had values (see above). The log names such
+  scripts in one line per release, with the reason. No release up to 4.6.2 has one.
 - An object the analyser has no values for, such as a function.
 - `CO2` in R 2.0.0 to 2.15.1. It isn't a script but an `.rda` file saved as text, which the
   analyser can't read.
