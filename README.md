@@ -41,12 +41,14 @@ dispatch the workflow again, one run at a time.
 An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
 `export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
 package before R 1.7) exports all its R functions, and its `n_internal` is 0. The summary's
-exported and internal figures are computed from these flags. `rbase_api_history.n_exports`
-counts declared exports, so it is NA without a NAMESPACE.
+exported and internal figures are computed from these flags. `n_exports`, the same in
+`rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
+NAMESPACE.
 
 Per package, `rbase_api_history.exports_added` and `exports_removed` compare the exported
 function names with the previous analysed release. They are NA for the first, when one of
-the two releases has a NAMESPACE and the other does not, and when a release is read after a
-newer one. `rbase_description_fields`
+the two releases has a NAMESPACE and the other does not, when a release is read after a newer
+one, and when a release listed between the two has not been read yet (its download failed).
+`rbase_description_fields`
 holds only each package's newest release. `rbase_attached` (pipeline state, like
 `rbase_read_state`) keeps the packages each release attaches, to rebuild `rbase_packages`.

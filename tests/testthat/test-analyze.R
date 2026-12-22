@@ -140,6 +140,7 @@ test_that("a package with no NAMESPACE exports every R function, and compiled on
   expect_identical(got$summary$n_fns_r_not_exported, 0L)
   expect_identical(got$summary$n_internal, 0L)
   expect_identical(got$api$n_exports, NA_integer_)
+  expect_identical(got$summary$n_exports, NA_integer_)
 })
 
 test_that("exportPattern() exports the names it matches, together with export()", {
@@ -148,8 +149,9 @@ test_that("exportPattern() exports the names it matches, together with export()"
                   c('export(show, "not_a_function")', 'exportPattern("^tk")'))
   expect_identical(exported_names(got), c("tkadd", "tkpack", "show"))
   expect_identical(got$functions$exported[got$functions$lang == "c"], NA)
-  # show, not_a_function and the two matches.
+  # show, not_a_function and the two matches, in both tables that count them.
   expect_identical(got$api$n_exports, 4L)
+  expect_identical(got$summary$n_exports, 4L)
 })
 
 test_that("a pattern is the string R reads, and a name exported twice counts once", {
@@ -204,4 +206,5 @@ test_that("where the flags do not change, the figures are the analyser's own", {
     expect_equal(got$summary[[col]], metrics[[col]], info = col)
   }
   expect_identical(got$api$n_exports, as.integer(metrics$n_exports))
+  expect_identical(got$summary$n_exports, got$api$n_exports)
 })

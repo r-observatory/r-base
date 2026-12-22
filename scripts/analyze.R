@@ -166,6 +166,8 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
   } else {
     length(union(declared$names, functions$name[matched]))
   }
+  # The summary's count is the analyzer's, which misses some matches: keep one.
+  summary[["n_exports"]] <- as.integer(n_exports)
   api <- data.frame(package = package, version = r_version, exports_added = NA_character_,
                     exports_removed = NA_character_, n_exports = as.integer(n_exports),
                     stringsAsFactors = FALSE)

@@ -92,8 +92,9 @@ json_array <- function(x) as.character(jsonlite::toJSON(sort(unique(as.character
 newest_version <- function(v) v[which.max(numeric_version(v))]
 
 # One release's code rows, with the four things one tarball cannot know. Reads
-# what is stored for the package's other releases.
-write_code_rows <- function(con, a, version) {
+# what is stored for the package's other releases. `unread` holds the listed
+# releases not yet read.
+write_code_rows <- function(con, a, version, unread = character()) {
   s <- a$summary
   if (nrow(s) == 0L) return(invisible(NULL))
   has <- function(t) t %in% DBI::dbListTables(con)
@@ -112,9 +113,10 @@ write_code_rows <- function(con, a, version) {
   latest <- packages[newest == version]
 
   # Exports added and removed against the package's previous analysed release.
-  # Both stay NULL on its first, when a newer release is already stored, and when
-  # one of the two has a NAMESPACE (n_exports known) and the other does not: the
-  # helpers it hides would read as removed functions.
+  # Both stay NULL on its first, when a newer release is already stored, when a
+  # release between the two is still unread, and when one of the two has a
+  # NAMESPACE (n_exports known) and the other does not: the helpers it hides
+  # would read as removed functions.
   api <- a$api
   for (i in seq_len(nrow(api))) {
     p <- api$package[i]
@@ -123,6 +125,9 @@ write_code_rows <- function(con, a, version) {
     before <- before[numeric_version(before) < numeric_version(version)]
     if (!length(before)) next
     prev <- newest_version(before)
+    gap <- numeric_version(unread) > numeric_version(prev) &
+      numeric_version(unread) < numeric_version(version)
+    if (any(gap)) next
     prev_n <- if (has("rbase_api_history")) {
       DBI::dbGetQuery(con, "SELECT n_exports FROM rbase_api_history WHERE package = ? AND version = ?",
                       params = list(p, prev))$n_exports
@@ -262,7 +267,8 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
       if (inherits(a, "condition")) {
         state$outcome <- paste("analyser failed:", conditionMessage(a))
       } else {
-        write_code_rows(con, a, v)
+        # A download that failed, in this run or an earlier one, has no read state.
+        write_code_rows(con, a, v, unread = setdiff(releases$r_version, read_versions))
         state <- a$read_state
       }
     }
@@ -280,6 +286,7 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
       }, v)
     })
     write_read_state(con, state[, .READ_STATE_COLS])
+    read_versions <- c(read_versions, v)
     n_read <- n_read + 1L
   }
 

@@ -8,11 +8,13 @@ FAKE_AUTHORS <- c(
 
 # `releases` are the versions CRAN lists. `exports` maps a version to the names the
 # analyser finds exported (default "f"); a version in `no_namespace` has no
-# NAMESPACE, so its n_exports is NA. `commits` is how many commits trunk has.
+# NAMESPACE, so its n_exports is NA. A version in `download_fails` cannot be
+# downloaded. `commits` is how many commits trunk has.
 # `downloaded()` lists the tarballs fetched so far, `since()` the since_date each
 # commits() call was given.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
-                    commits = 0L, exports = list(), no_namespace = character()) {
+                    commits = 0L, exports = list(), no_namespace = character(),
+                    download_fails = character()) {
   dir <- withr::local_tempdir(.local_envir = parent.frame())
   log <- new.env()
   log$files <- character()
@@ -27,7 +29,9 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     rhub = function() rhub,
     download = function(file) {
       log$files <- c(log$files, file)
-      make_r_tarball(dir, sub("^R-(.*)\\.tar\\.gz$", "\\1", file), packages)
+      version <- sub("^R-(.*)\\.tar\\.gz$", "\\1", file)
+      if (version %in% download_fails) stop("the download failed")
+      make_r_tarball(dir, version, packages)
     },
     authors_text = function() FAKE_AUTHORS,
     accounts = function() data.frame(account = "ripley", name = "Brian Ripley",

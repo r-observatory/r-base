@@ -168,3 +168,50 @@ test_that("an older release read after a newer one is compared with nothing", {
   expect_identical(api$exports_added, c(NA, NA, '["c"]'))
   expect_identical(api$exports_removed, c(NA, NA, '["a"]'))
 })
+
+test_that("a release is not compared across one that has not been read", {
+  out <- withr::local_tempdir()
+  releases <- c("4.5.0", "4.6.0", "4.6.2")
+  exports <- list("4.5.0" = "a", "4.6.0" = "b", "4.6.2" = "c")
+  suppressMessages(run_update(fake_io(releases = releases, packages = "stats", exports = exports,
+                                      download_fails = "4.6.0"), out))
+  api <- api_history(out)
+  expect_identical(api$version, c("4.5.0", "4.6.2"))
+  expect_identical(api$exports_added, c(NA_character_, NA_character_))
+  expect_identical(api$exports_removed, c(NA_character_, NA_character_))
+  run_update(fake_io(releases = releases, packages = "stats", exports = exports), out)
+  api <- api_history(out)
+  expect_identical(api$version, releases)
+  expect_identical(api$exports_added, rep(NA_character_, 3))
+  expect_identical(api$exports_removed, rep(NA_character_, 3))
+})
+
+test_that("a release still unread from an earlier run is a gap, for the next release only", {
+  out <- withr::local_tempdir()
+  listed <- c("4.5.0", "4.6.0", "4.6.2", "4.6.3")
+  for (n in 2:4) {
+    io <- fake_io(releases = listed[seq_len(n)], packages = "stats", download_fails = "4.6.0",
+                  exports = list("4.6.2" = "c", "4.6.3" = "d"))
+    suppressMessages(run_update(io, out))
+  }
+  api <- api_history(out)
+  expect_identical(api$version, c("4.5.0", "4.6.2", "4.6.3"))
+  expect_identical(api$exports_added, c(NA, NA, '["d"]'))
+  expect_identical(api$exports_removed, c(NA, NA, '["c"]'))
+})
+
+test_that("a release that was read with no analysis, or without the package, is not a gap", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = c("4.5.0", "4.6.0", "4.6.2"), packages = "stats",
+                     analyzer_fails = "4.6.0", exports = list("4.6.2" = "c")), out)
+  expect_identical(api_history(out)$exports_added, c(NA, '["c"]'))
+
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = "4.5.0", packages = c("base", "stats")), out)
+  run_update(fake_io(releases = c("4.5.0", "4.6.0"), packages = "stats"), out)
+  run_update(fake_io(releases = c("4.5.0", "4.6.0", "4.6.2"), packages = c("base", "stats"),
+                     exports = list("4.6.2" = "c")), out)
+  base <- query(out, "SELECT exports_added FROM rbase_api_history
+                      WHERE package = 'base' AND version = '4.6.2'")
+  expect_identical(base$exports_added, '["c"]')
+})
