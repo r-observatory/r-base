@@ -562,7 +562,7 @@ if (sys.nframe() == 0L) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
-  for (f in c("release_text", "export", "r_code", "analyze")) source(file.path("scripts", paste0(f, ".R")))
+  for (f in c("release_text", "export", "r_code", "data_scripts", "analyze")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
   summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")

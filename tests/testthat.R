@@ -11,6 +11,7 @@ for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRU
 source("scripts/release_text.R")
 source("scripts/export.R")
 source("scripts/r_code.R")
+source("scripts/data_scripts.R")
 source("scripts/analyze.R")
 source("scripts/update.R")
 source("scripts/publish.R")
