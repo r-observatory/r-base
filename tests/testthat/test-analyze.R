@@ -107,6 +107,31 @@ test_that("a file that is not a tarball stops with a message naming it", {
   expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "could not read")
 })
 
+# A release tarball holding these files, named by their path in it.
+tarball_of <- function(version, files, env = parent.frame()) {
+  stage <- withr::local_tempdir()
+  for (f in names(files)) {
+    path <- file.path(stage, paste0("R-", version), f)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeLines(files[[f]], path)
+  }
+  out <- file.path(withr::local_tempdir(.local_envir = env), paste0("R-", version, ".tar.gz"))
+  withr::with_dir(stage, utils::tar(out, paste0("R-", version), compression = "gzip", tar = "internal"))
+  out
+}
+TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")
+offered_of <- function(got, package) jsonlite::fromJSON(got$offered$names[got$offered$package == package])
+
+test_that("a release says what each package offers", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("4.6.2", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/R/a.R" = c("a <- function() 1", "b <- a", "T <- TRUE"),
+    "src/library/utils/R/u.R" = c("u <- function() 1", "h <- 2"), "src/library/utils/NAMESPACE" = "export(u)")), "4.6.2")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_setequal(offered_of(got, "base"), c("T", "a", "b", "max"))
+  expect_identical(offered_of(got, "utils"), "u")
+})
+
 # What rpkg-analyzer returns for a package: R functions flagged only by export(),
 # compiled ones unflagged, and the summary columns split on that flag.
 fake_metrics <- function(names, exported = character(), loc = seq_along(names),

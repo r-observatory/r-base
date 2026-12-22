@@ -190,9 +190,10 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
 #' @param tarball_path Path to the release's source tarball.
 #' @param r_version    The release's version, which is the version of each base package.
 #' @param released     The release's date, kept in the summary's `released` column.
-#' @return list(summary, functions, edges, churn, api, datasets, description_fields,
-#'   read_state), each in the shape of its bioc_* table with version = r_version.
-#'   churn is empty (a tarball has no history) and api holds n_exports only.
+#' @return list(summary, functions, edges, churn, api, offered, datasets,
+#'   description_fields, read_state), each in the shape of its bioc_* table with
+#'   version = r_version. churn is empty (a tarball has no history), api holds n_exports
+#'   only, and offered holds the names each package offers, as one JSON array.
 #'   read_state is the one rbase_read_state row of the release: outcome "ok" when
 #'   every package present was read, otherwise each failed package with the
 #'   analyzer's error. A package that fails contributes no rows.
@@ -222,13 +223,17 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
   failed <- character()
   for (package in present) {
     dir <- package_dir(src_root, package, r_version)
-    metrics <- tryCatch(
-      analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit),
-      error = function(e) e)
+    metrics <- tryCatch({
+      code <- read_r_code(dir, package)
+      analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit)
+    }, error = function(e) e)
     if (inherits(metrics, "condition")) {
       failed <- c(failed, paste0(package, ": ", conditionMessage(metrics)))
     } else {
-      read[[package]] <- .package_rows(metrics, package, r_version, released, dir)
+      rows <- .package_rows(metrics, package, r_version, released, dir)
+      rows$offered <- data.frame(package = package, version = r_version, names = json_array(code$offered),
+                                 stringsAsFactors = FALSE)
+      read[[package]] <- rows
     }
     unlink(dir, recursive = TRUE, force = TRUE)
   }
@@ -246,6 +251,8 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
                                      exports_added = character(0L),
                                      exports_removed = character(0L),
                                      n_exports = integer(0L), stringsAsFactors = FALSE)),
+       offered = stack("offered", data.frame(package = character(0L), version = character(0L),
+                                             names = character(0L), stringsAsFactors = FALSE)),
        datasets = .rbind_datasets(lapply(read, `[[`, "datasets")) %||% .empty_datasets_df(),
        description_fields = text$description_latest,
        read_state = data.frame(

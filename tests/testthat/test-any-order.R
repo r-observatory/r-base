@@ -9,7 +9,7 @@ world <- function(..., env = parent.frame()) {
           exports = list("1.6.2" = c("a", "b"), "1.7.0" = "a", "4.5.0" = c("a", "c"),
                          "4.5.1" = c("a", "c", "d"), "4.6.0" = c("c", "d"), "4.6.2" = c("c", "e")),
           no_namespace = "1.6.2", without = list("1.6.2" = "grid", "4.5.1" = "grid"),
-          same_data = c("4.6.2" = "4.5.1"), ..., env = env)
+          same_data = c("4.6.2" = "4.5.1"), offers = list("4.5.1" = "e", "4.6.0" = "a"), ..., env = env)
 }
 
 # The tables after the runs `days`, each a list of run_day()'s arguments.
@@ -29,7 +29,9 @@ test_that("the fixture holds rows in every table a release fills", {
   filled <- names(Filter(function(t) length(t$rows) > 0L, in_order))
   expect_setequal(setdiff(names(in_order), filled),
                   c("rbase_code_churn", "rbase_call_edges", "rbase_release_notes", "rbase_recommended"))
+  # e is new to 4.6.2, and a leaves 4.6.0 as a function only.
   expect_true(any(grepl('["e"]', in_order$rbase_api_history$rows, fixed = TRUE)))
+  expect_false(any(grepl('["a"]', in_order$rbase_api_history$rows, fixed = TRUE)))
 })
 
 test_that("a budget of one release a run gives the same tables", {

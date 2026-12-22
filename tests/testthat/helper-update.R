@@ -13,14 +13,15 @@ FAKE_AUTHORS <- c(
 # cut short. `partly_fails` maps a version to the packages the analyser fails on there.
 # `without` maps a version to the packages it does not ship. Every tarball holds base, as
 # R's do; the analyser finds code in `packages` only. A version in `same_data` holds the
-# dataset of the version it maps to. `commits` is how many commits trunk has. The
+# dataset of the version it maps to. `offers` maps a version to names its packages offer
+# that are no function of their R code, such as a primitive. `commits` is how many commits trunk has. The
 # tarballs are kept until the test of `env` ends.
 # `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
 # commits() call was given, `majors()` the major versions whose folders were asked for.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
                     commits = 0L, exports = list(), no_namespace = character(),
                     download_fails = character(), damaged = character(), flaky = integer(),
-                    partly_fails = list(), without = list(), same_data = character(),
+                    partly_fails = list(), without = list(), same_data = character(), offers = list(),
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
@@ -91,6 +92,9 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                                              n_exports = if (r_version %in% no_namespace) NA_integer_
                                                          else length(fns),
                                              stringsAsFactors = FALSE)),
+           offered = each(function(p) data.frame(
+             package = p, version = r_version, names = json_array(c(fns, offers[[r_version]])),
+             stringsAsFactors = FALSE)),
            datasets = each(function(p) cbind(package = p, version = r_version, is_current = 1L,
                                              fp_algo_version = FP_ALGO_VERSION, ds,
                                              stringsAsFactors = FALSE)),

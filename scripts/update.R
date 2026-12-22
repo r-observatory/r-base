@@ -14,9 +14,10 @@ UPDATE_DB <- "r-base.db"
 UPDATE_MANIFEST <- "manifest.json"
 
 # The tables this script owns. The copied writers create the code, dataset and
-# text tables. rbase_attached is pipeline state, like rbase_read_state: the
-# packages each release attaches at start-up, kept so rbase_packages can be
-# rebuilt from the stored releases.
+# text tables. Two are pipeline state, like rbase_read_state: rbase_attached, the
+# packages each release attaches at start-up, kept so rbase_packages can be rebuilt
+# from the stored releases; and rbase_offered, the names a package offers in a
+# release as a JSON array, which compare_exports() reads.
 ensure_update_tables <- function(con) {
   for (sql in c(
     'CREATE TABLE IF NOT EXISTS rbase_releases (r_version TEXT NOT NULL PRIMARY KEY,
@@ -29,6 +30,8 @@ ensure_update_tables <- function(con) {
        package TEXT NOT NULL, version TEXT, bundle TEXT, PRIMARY KEY (r_version, package))',
     'CREATE TABLE IF NOT EXISTS rbase_attached (r_version TEXT NOT NULL,
        package TEXT NOT NULL, PRIMARY KEY (r_version, package))',
+    'CREATE TABLE IF NOT EXISTS rbase_offered (package TEXT NOT NULL,
+       version TEXT NOT NULL, names TEXT NOT NULL, PRIMARY KEY (package, version))',
     'CREATE TABLE IF NOT EXISTS rbase_packages (name TEXT NOT NULL PRIMARY KEY, title TEXT,
        description TEXT, license TEXT, first_r_version TEXT, first_released TEXT,
        attached INTEGER, current_r_version TEXT)',
@@ -115,7 +118,7 @@ clear_code_rows <- function(con, version) {
   keys <- data.frame(package = BASE_PACKAGES, version = version)
   DBI::dbWithTransaction(con, {
     for (t in c("rbase_code_summary", "rbase_functions", "rbase_call_edges", "rbase_code_churn",
-                "rbase_api_history", "rbase_dataset_versions")) {
+                "rbase_api_history", "rbase_offered", "rbase_dataset_versions")) {
       .delete_by_version(con, t, keys)
     }
     for (t in c(DESCRIPTION_FIELDS_TABLE, RELEASE_NOTES_TABLE)) .delete_by_version(con, t, keys)
@@ -144,6 +147,7 @@ write_code_rows <- function(con, a, version) {
   upsert_versions(con, s, a$churn, a$api, a$functions, a$edges, keys, latest_pkgs = latest,
                   description_df = a$description_fields,
                   analyzer_version = if ("analyzer_version" %in% names(s)) s$analyzer_version[1] else NA_character_)
+  DBI::dbAppendTable(con, "rbase_offered", a$offered)
   # Datasets come marked current for the release read. Only the newest analysed
   # release of a package stays so; the writer clears the others' links and writes
   # identity rows from whatever is marked current.
@@ -158,11 +162,16 @@ write_code_rows <- function(con, a, version) {
 #' next newer release of each package after each of them. Everything comes from what is
 #' stored, so the order releases are read in makes no difference.
 #'
-#' A release is compared with the package's previous one that has code. Both arrays stay
-#' NULL when there is none, when one of the two has a NAMESPACE (n_exports known) and the
-#' other does not (the helpers it hides would read as removed functions), and when a
-#' release between the two could name another one: it is unread, or it shipped the package
-#' and the analyser failed on it.
+#' A release is compared with the package's previous one that has code. Added are the
+#' functions it exports whose names the previous one did not offer, and removed those the
+#' previous one exported whose names it does not offer. A function that becomes a
+#' primitive, an alias or another package's leaves the list of functions and is still
+#' offered, so it is neither.
+#'
+#' Both arrays stay NULL when there is no release to compare with, when one of the two has
+#' a NAMESPACE (n_exports known) and the other does not (the helpers it hides would read as
+#' removed functions), and when a release between the two could name another one: it is
+#' unread, or it shipped the package and the analyser failed on it.
 #'
 #' @param listed every release, oldest first.
 #' @return how many rows changed.
@@ -176,6 +185,11 @@ compare_exports <- function(con, listed, around) {
     DBI::dbGetQuery(con, "SELECT name FROM rbase_functions
                           WHERE package = ? AND version = ? AND exported = 1",
                     params = list(package, version))$name
+  }
+  offered <- function(package, version) {
+    names <- DBI::dbGetQuery(con, "SELECT names FROM rbase_offered WHERE package = ? AND version = ?",
+                             params = list(package, version))$names
+    if (length(names)) as.character(jsonlite::fromJSON(names))
   }
   # Releases are handled by their place in `listed`.
   at <- function(versions) match(versions, listed)
@@ -192,10 +206,12 @@ compare_exports <- function(con, listed, around) {
       j <- match(prev, code)
       if (is.finite(prev) && !any(gaps > prev & gaps < code[i]) &&
             is.na(rows$n_exports[i]) == is.na(rows$n_exports[j])) {
-        now <- exported(p, rows$version[i])
-        was <- exported(p, rows$version[j])
-        added <- json_array(setdiff(now, was))
-        removed <- json_array(setdiff(was, now))
+        now <- offered(p, rows$version[i])
+        was <- offered(p, rows$version[j])
+        if (!is.null(now) && !is.null(was)) {
+          added <- json_array(setdiff(intersect(exported(p, rows$version[i]), now), was))
+          removed <- json_array(setdiff(intersect(exported(p, rows$version[j]), was), now))
+        }
       }
       if (identical(c(added, removed), c(rows$exports_added[i], rows$exports_removed[i]))) next
       DBI::dbExecute(con, "UPDATE rbase_api_history SET exports_added = ?, exports_removed = ?
@@ -546,7 +562,7 @@ if (sys.nframe() == 0L) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
-  for (f in c("release_text", "export", "analyze")) source(file.path("scripts", paste0(f, ".R")))
+  for (f in c("release_text", "export", "r_code", "analyze")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
   summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")

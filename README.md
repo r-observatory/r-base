@@ -125,11 +125,32 @@ are the analyser's own. `n_exports`, the same in
 `rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
 NAMESPACE.
 
-Per package, `rbase_api_history.exports_added` and `exports_removed` compare the exported
-function names with the package's previous analysed release. `[]` means compared, and none. They
-are NA for the first, when one of the two releases has a NAMESPACE and the other does not, and
-when a release between the two is unread or the analyser failed on the package there. Once that
-release is read, both comparisons are filled in.
+Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
+package's previous analysed one:
+
+- added: functions the release exports, whose names the previous one did not offer;
+- removed: functions the previous one exported, whose names the release does not offer.
+
+What a package offers is more than its exported functions, so a function that is now a
+primitive (`max`), an alias (`prop.table`) or another package's is neither added nor removed:
+
+- With a NAMESPACE, it offers every name in `export()`, its own or another package's, and the
+  names an `exportPattern()` matches among those its R code assigns.
+- Without one, it offers every name its R code assigns at the top level, functions or not. Base
+  also offers R's primitives, read from the table in `src/main/names.c`. Names for one platform
+  count, as in the list of functions.
+
+A function that moves to another package is removed from the first: `plot` left base for
+graphics in R 1.9 and is in base again since R 4.0.
+
+`[]` means compared, and none. Both are NA for the first release, when one of the two has a
+NAMESPACE and the other does not, and when a release between the two is unread or the analyser
+failed on the package there. Once that release is read, both comparisons are filled in.
+
+`rbase_offered` keeps the names each package offers in each release, as one JSON array. It is
+pipeline state, like `rbase_read_state`.
+
+### Other tables
 
 `rbase_description_fields` holds only each package's newest release, and has no rows: no base
 package sets any of the fields it keeps. `rbase_attached` (pipeline state, like

@@ -128,6 +128,33 @@ test_that("the manifest names the database, and says when every release has been
   expect_true(jsonlite::read_json(file.path(out, "manifest.json"))$complete)
 })
 
+test_that("a name is removed only when no longer offered, and added only when not offered before", {
+  out <- withr::local_tempdir()
+  # max becomes a primitive in 4.5.0 and is R code again in 4.6.2; old goes and new comes.
+  run_update(fake_io(releases = c("4.4.0", "4.5.0", "4.6.2"), packages = "base",
+                     exports = list("4.4.0" = c("a", "max", "old"), "4.5.0" = "a", "4.6.2" = c("a", "max", "new")),
+                     offers = list("4.5.0" = "max"), no_namespace = c("4.4.0", "4.5.0", "4.6.2")), out)
+  api <- api_history(out)
+  expect_identical(api$exports_added, c(NA, "[]", '["new"]'))
+  expect_identical(api$exports_removed, c(NA, '["old"]', "[]"))
+  expect_identical(query(out, "SELECT names FROM rbase_offered WHERE version = '4.5.0'")$names, '["a","max"]')
+})
+
+test_that("a release that does not say what it offers is not compared, and a hidden function is not listed", {
+  out <- withr::local_tempdir()
+  releases <- c("4.5.0", "4.6.0", "4.6.2")
+  run_update(fake_io(releases = releases, packages = "stats",
+                     exports = list("4.5.0" = c("a", "gone"), "4.6.0" = "a", "4.6.2" = "a")), out)
+  expect_identical(api_history(out)$exports_removed, c(NA, '["gone"]', "[]"))
+  con <- update_db(out)
+  withr::defer(DBI::dbDisconnect(con))
+  # gone is made by the R code of 4.5.0 and taken away again there, by rm().
+  DBI::dbExecute(con, "UPDATE rbase_offered SET names = '[\"a\"]' WHERE version = '4.5.0'")
+  DBI::dbExecute(con, "DELETE FROM rbase_offered WHERE version = '4.6.2'")
+  expect_identical(compare_exports(con, releases, around = releases), 2L)
+  expect_identical(api_history(out)$exports_removed, c(NA, "[]", NA))
+})
+
 test_that("two releases with no NAMESPACE are compared, each name once", {
   out <- withr::local_tempdir()
   io <- fake_io(releases = c("4.5.0", "4.6.2"), packages = "base",
