@@ -12,8 +12,24 @@ PACKAGE_COLUMNS <- c("package", "r_version", "title", "description", "license", 
 # recommended tarball keep their own path.
 member_path <- function(members) sub("^[^/]+/", "", members)
 
+# utils::untar(), with its warnings as errors: a failing tar is only a warning there,
+# and a damaged tarball lists what it can, or nothing.
+strict_untar <- function(path, ...) {
+  unreadable <- function(e) {
+    stop(sprintf("could not read %s: %s", basename(path), conditionMessage(e)), call. = FALSE)
+  }
+  tryCatch(utils::untar(path, ...), error = unreadable, warning = unreadable)
+}
+
+# A tarball's members; one that lists none is damaged.
+list_members <- function(path) {
+  members <- strict_untar(path, list = TRUE)
+  if (!length(members)) stop(sprintf("could not read %s: it lists no files", basename(path)), call. = FALSE)
+  members
+}
+
 extract_members <- function(path, members, exdir) {
-  if (length(members)) utils::untar(path, files = members, exdir = exdir)
+  if (length(members)) strict_untar(path, files = members, exdir = exdir)
   file.path(exdir, members)
 }
 
@@ -82,9 +98,15 @@ common_defaults <- function(lines) {
   quoted_names(req)
 }
 
+# One release's packages, recommended packages and attached packages. A tarball that
+# cannot be read whole, or holds no base package, is an error, so the release is left
+# for the next run instead of being stored with what could be read.
 read_tarball <- function(path, r_version, recommended_path = NA) {
-  members <- utils::untar(path, list = TRUE)
+  members <- list_members(path)
   inner <- member_path(members)
+  if (!any(grepl("^src/library/base(/|$)", inner))) {
+    stop(sprintf("could not read %s: it has no src/library/base", basename(path)), call. = FALSE)
+  }
   exdir <- tempfile("tarball")
   dir.create(exdir)
   on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
@@ -107,10 +129,6 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
     }
     row[1, , drop = FALSE]
   }))
-  if (is.null(packages)) {
-    packages <- as.data.frame(stats::setNames(rep(list(character()), length(PACKAGE_COLUMNS)),
-                                              PACKAGE_COLUMNS), stringsAsFactors = FALSE)
-  }
   packages <- packages[, PACKAGE_COLUMNS, drop = FALSE]
   rownames(packages) <- NULL
 
@@ -129,8 +147,7 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
 
   rec_files <- basename(members[grepl("^src/library/Recommended/[^/]+$", inner)])
   if (!is.na(recommended_path)) {
-    rec_members <- utils::untar(recommended_path, list = TRUE)
-    rec_files <- c(rec_files, basename(rec_members))
+    rec_files <- c(rec_files, basename(list_members(recommended_path)))
   }
   rec <- recommended_from_names(rec_files, r_version)
   list(packages = packages, recommended = rec$recommended, attached = attached,

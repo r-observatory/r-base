@@ -26,6 +26,20 @@ test_that("a release the analyser fails on is recorded and not tried every day",
   expect_identical(io$downloaded(), "R-0.49.tar.gz")
 })
 
+test_that("a release whose tarball is damaged is left for the next run, and not called read", {
+  release <- withr::local_tempdir()
+  run_day(fake_io(releases = "4.5.0"), release)
+  releases <- c("4.5.0", "4.6.2")
+  expect_identical(run_day(fake_io(releases = releases, damaged = "4.6.2"), release)$remaining, 1L)
+  expect_false(read_manifest_of(release)$complete)
+  for (t in c("rbase_releases", "rbase_read_state", "rbase_package_releases", "rbase_recommended")) {
+    expect_false("4.6.2" %in% query(release, sprintf("SELECT r_version FROM %s", t))$r_version, label = t)
+  }
+  expect_identical(run_day(fake_io(releases = releases), release)$remaining, 0L)
+  expect_true(read_manifest_of(release)$complete)
+  expect_identical(unique(query(release, "SELECT current_r_version v FROM rbase_packages")$v), "4.6.2")
+})
+
 test_that("a commit seen in two runs is stored once", {
   io <- fake_io(releases = "4.6.2", commits = 2L)
   out <- withr::local_tempdir()

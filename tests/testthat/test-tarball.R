@@ -53,11 +53,49 @@ test_that("a release with no DESCRIPTION still has the package, with NA fields",
   expect_identical(names(got$packages), PACKAGE_COLUMNS)
 })
 
-test_that("a release with no package folders gives a zero-row packages frame", {
-  tb <- make_r_tarball(withr::local_tempdir(), "0.1.0", character(), defaults_in = NULL)
-  got <- read_tarball(tb, "0.1.0")
-  expect_identical(nrow(got$packages), 0L)
-  expect_identical(names(got$packages), PACKAGE_COLUMNS)
+# Keep the first `share` of a file's bytes.
+cut_file <- function(path, share) {
+  bytes <- readBin(path, "raw", file.size(path))
+  writeBin(bytes[seq_len(floor(length(bytes) * share))], path)
+  path
+}
+
+test_that("a cut tarball, or a page in its place, is an error and not a small release", {
+  for (share in c(0.3, 0.6, 0.9)) {
+    tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("base", "stats"),
+                         r_code = list(base = sprintf("f%d <- function(x) x", 1:2000)))
+    expect_error(read_tarball(cut_file(tb, share), "4.6.2"), "could not read R-4.6.2.tar.gz", label = share)
+  }
+  page <- file.path(withr::local_tempdir(), "R-4.6.2.tar.gz")
+  writeLines("<html><body>Service unavailable</body></html>", page)
+  expect_error(read_tarball(page, "4.6.2"), "could not read R-4.6.2.tar.gz")
+  file.create(page)
+  expect_error(read_tarball(page, "4.6.2"), "could not read R-4.6.2.tar.gz")
+})
+
+test_that("a tarball that lists nothing, or no src/library/base, is an error", {
+  dir <- withr::local_tempdir()
+  empty <- file.path(dir, "R-4.6.2.tar.gz")
+  con <- gzfile(empty, "wb")
+  writeBin(raw(10240), con)
+  close(con)
+  expect_error(read_tarball(empty, "4.6.2"), "lists no files")
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "stats")
+  expect_error(read_tarball(tb, "4.6.2"), "no src/library/base")
+})
+
+test_that("a damaged recommended tarball is an error too", {
+  d <- withr::local_tempdir()
+  tb <- make_r_tarball(d, "1.4.1", "base", recommended = c(survival = "2.6"), separate_recommended = TRUE)
+  rec <- file.path(d, "R-1.4.1-recommended.tgz")
+  expect_identical(read_tarball(tb, "1.4.1", rec)$recommended$package, "survival")
+  expect_error(read_tarball(tb, "1.4.1", cut_file(rec, 0.5)), "could not read R-1.4.1-recommended.tgz")
+})
+
+test_that("a warning while unpacking is an error", {
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "base")
+  expect_error(extract_members(tb, "R-4.6.2/src/library/base/GONE", withr::local_tempdir()),
+               "could not read R-4.6.2.tar.gz")
 })
 
 test_that("unversioned recommended links give no row beside the versioned files", {
