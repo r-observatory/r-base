@@ -1,4 +1,4 @@
-# Where R's source tarballs live, one folder per major version (R-0 to R-4).
+# Where R's source tarballs live, one folder per major version (R-0, R-1 and so on).
 CRAN_BASE <- "https://cloud.r-project.org/src/base"
 
 # The packages that ship in R itself (the "base" priority).

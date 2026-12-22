@@ -191,10 +191,25 @@ change_snapshot <- function(con) {
     }))
 }
 
+# Stop when today's list is short: it holds no release, or lacks one that is stored.
+# `seq`, the current release and `complete` all come from the list, so a short one would
+# be published as a shorter history.
+check_release_list <- function(con, releases) {
+  if (nrow(releases) == 0L) stop("no release is in both CRAN's folders and r-hub's list")
+  stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases
+                                  UNION SELECT r_version FROM rbase_read_state")$r_version
+  gone <- setdiff(stored, releases$r_version)
+  if (length(gone)) {
+    stop("stored already, and missing from today's list of CRAN's folders and r-hub: R ",
+         paste(gone[order(numeric_version(gone))], collapse = ", "))
+  }
+  invisible(NULL)
+}
+
 #' One daily run.
 #'
 #' @param io list of functions the run reads the outside world through, so tests can
-#'   replace them: listings(), rhub(), download(file) -> local path, authors_text(),
+#'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
 #'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
 #'   and optionally accounts() (default account_names()).
 #' @param out_dir where the published r-base.db and manifest.json are (if any) and
@@ -214,7 +229,11 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
   ensure_update_tables(con)
   before <- change_snapshot(con)
 
-  # The quick, network-bound parts first: if one fails, no release has been read yet.
+  # The network-bound parts first, the release list before all: if one fails, no
+  # release has been read yet.
+  rhub <- io$rhub()
+  releases <- r_releases(io$listings(release_majors(rhub))$listing, rhub)
+  check_release_list(con, releases)
   members <- parse_authors_file(io$authors_text())
   replace_table(con, "rbase_core_members", members[, c("name", "given", "family", "status", "left")])
   accounts <- if (!is.null(io$accounts)) io$accounts() else account_names()
@@ -222,8 +241,6 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
   got <- io$commits(commits_since(con))
   upsert_commits(con, got$commits, got$touched)
 
-  listings <- io$listings()
-  releases <- r_releases(listings$listing, io$rhub())
   # r_releases numbers the full list; keep stored releases in step.
   stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases")$r_version
   known <- releases[releases$r_version %in% stored, , drop = FALSE]
@@ -339,7 +356,7 @@ write_manifest <- function(out_dir, prior, changed, complete) {
 real_io <- function() {
   options(timeout = max(600, getOption("timeout")))
   list(
-    listings = read_listings,
+    listings = function(majors) read_listings(majors),
     rhub = function() jsonlite::fromJSON(RHUB_VERSIONS_URL, simplifyVector = FALSE),
     download = function(file) {
       major <- sub("\\..*$", "", sub("^R-", "", file))
@@ -361,8 +378,10 @@ if (sys.nframe() == 0L) {
   for (f in c("release_text", "export", "analyze")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
-  res <- run_update(real_io(), out)
-  cat(sprintf("changed: %s; releases left to read: %d\n", res$changed, res$remaining))
-  add_to_summary(Sys.getenv("GITHUB_STEP_SUMMARY"),
-                 sprintf("Releases left to read: %d", res$remaining))
+  summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")
+  quit(save = "no", status = exit_status("The daily run stopped", summary_path, function() {
+    res <- run_update(real_io(), out)
+    cat(sprintf("changed: %s; releases left to read: %d\n", res$changed, res$remaining))
+    add_to_summary(summary_path, sprintf("Releases left to read: %d", res$remaining))
+  }))
 }

@@ -229,3 +229,41 @@ test_that("a release that was read with no analysis, or without the package, is 
                       WHERE package = 'base' AND version = '4.6.2'")
   expect_identical(base$exports_added, '["c"]')
 })
+
+test_that("a release list that lacks a stored release stops the run before anything is written", {
+  release <- withr::local_tempdir()
+  run_day(fake_io(releases = c("1.0.0", "2.0.0", "4.0.0"), commits = 1L), release)
+  stored <- query(release, "SELECT r_version, seq FROM rbase_releases ORDER BY seq")
+  out <- withr::local_tempdir()
+  file.copy(list.files(release, full.names = TRUE), out)
+
+  io <- fake_io(releases = c("3.0.0", "4.0.0"), commits = 2L)
+  expect_error(run_update(io, out), "1.0.0, 2.0.0")
+  expect_identical(query(out, "SELECT r_version, seq FROM rbase_releases ORDER BY seq"), stored)
+  expect_identical(query(out, "SELECT COUNT(*) n FROM rbase_commits")$n, 1L)
+  expect_identical(io$downloaded(), character())
+})
+
+test_that("a release that was read and stored nothing else is missed too", {
+  release <- withr::local_tempdir()
+  run_day(fake_io(releases = c("0.20", "4.0.0")), release)
+  expect_error(run_day(fake_io(releases = "4.0.0"), release), "0.20")
+})
+
+test_that("an empty list from r-hub, or no release on both lists, stops the run", {
+  release <- withr::local_tempdir()
+  run_day(fake_io(releases = "4.0.0"), release)
+  io <- fake_io(releases = "4.0.0")
+  io$rhub <- function() list()
+  expect_error(run_day(io, release), "r-hub")
+  io$rhub <- function() list(list(version = "3.0.0", date = "2013-04-03T00:00:00Z"))
+  expect_error(run_day(io, withr::local_tempdir()), "no release")
+})
+
+test_that("CRAN's folders are asked for by the major versions r-hub lists", {
+  io <- fake_io(releases = c("4.6.2", "5.0.0"))
+  release <- withr::local_tempdir()
+  run_day(io, release)
+  expect_identical(io$majors(), 0:5)
+  expect_identical(unique(query(release, "SELECT current_r_version v FROM rbase_packages")$v), "5.0.0")
+})

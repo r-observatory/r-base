@@ -11,8 +11,8 @@ FAKE_AUTHORS <- c(
 # NAMESPACE, so its n_exports is NA. A version in `download_fails` cannot be
 # downloaded, and one in `damaged` comes cut short. Every tarball holds base, as R's do;
 # the analyser finds code in `packages` only. `commits` is how many commits trunk has.
-# `downloaded()` lists the tarballs fetched so far, `since()` the since_date each
-# commits() call was given.
+# `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
+# commits() call was given, `majors()` the major versions whose folders were asked for.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
                     commits = 0L, exports = list(), no_namespace = character(),
                     download_fails = character(), damaged = character()) {
@@ -26,7 +26,10 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     list(version = releases[[i]], date = sprintf("2020-01-%02dT00:00:00Z", i))
   })
   list(
-    listings = function() list(listing = listing, html = ""),
+    listings = function(majors) {
+      log$majors <- majors
+      list(listing = listing, html = "")
+    },
     rhub = function() rhub,
     download = function(file) {
       log$files <- c(log$files, file)
@@ -84,7 +87,8 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                                    stringsAsFactors = FALSE))
     },
     downloaded = function() log$files,
-    since = function() log$since)
+    since = function() log$since,
+    majors = function() log$majors)
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))

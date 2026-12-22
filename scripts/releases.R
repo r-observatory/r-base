@@ -19,17 +19,32 @@ recommended_tarball <- function(html, r_version) {
   if (grepl(paste0('href="', want, '"'), html, fixed = TRUE)) want else NA_character_
 }
 
-# Listed tarballs that r-hub dates, oldest first by version number. A release
-# is a version made only of digits and dots; alphas such as "0.50-a1" are not.
-# r-hub drops the final ".0" of early releases ("1.3"), so versions match by
-# number, and r_version stays the tarball's own name ("1.3.0").
-r_releases <- function(listing, rhub) {
+# A release is a version made only of digits and dots; alphas such as "0.50-a1" are not.
+is_release_version <- function(x) grepl("^[0-9]+(\\.[0-9]+)*$", x)
+
+# The releases r-hub lists and their dates. An empty list is an error: with no dates,
+# no tarball counts as a release.
+rhub_releases <- function(rhub) {
   versions <- vapply(rhub, function(x) x$version, character(1))
-  dates <- substr(vapply(rhub, function(x) x$date, character(1)), 1, 10)
-  plain <- grepl("^[0-9]+(\\.[0-9]+)*$", versions)
-  versions <- versions[plain]
-  dates <- dates[plain]
-  keep <- grepl("^[0-9]+(\\.[0-9]+)*$", listing$r_version)
+  plain <- is_release_version(versions)
+  if (!any(plain)) stop("r-hub's list of R versions has no release in it (", RHUB_VERSIONS_URL, ")")
+  list(versions = versions[plain],
+       dates = substr(vapply(rhub[plain], function(x) x$date, character(1)), 1, 10))
+}
+
+# The major versions whose CRAN folders hold releases: r-hub's, and at least 0 to 4.
+release_majors <- function(rhub) {
+  sort(union(0:4, as.integer(sub("\\..*$", "", rhub_releases(rhub)$versions))))
+}
+
+# Listed tarballs that r-hub dates, oldest first by version number. r-hub drops the
+# final ".0" of early releases ("1.3"), so versions match by number, and r_version
+# stays the tarball's own name ("1.3.0").
+r_releases <- function(listing, rhub) {
+  known <- rhub_releases(rhub)
+  versions <- known$versions
+  dates <- known$dates
+  keep <- is_release_version(listing$r_version)
   out <- listing[keep, , drop = FALSE]
   at <- vapply(out$r_version, function(v) {
     hit <- which(numeric_version(versions) == numeric_version(v))
@@ -48,13 +63,19 @@ r_releases <- function(listing, rhub) {
   out
 }
 
-# The one function here that uses the network: read each R-0 to R-4 folder.
+# The one function here that uses the network: read each major version's R-<major>
+# folder. A folder that lists no R tarball is an error, since its releases would be
+# missed without a word.
 # Returns list(listing = <release_listing data.frame>, html = <character, per folder>).
 # The listing carries a recommended_tarball column (NA when a release has none).
-read_listings <- function(base = CRAN_BASE) {
-  html <- vapply(paste0("R-", 0:4), function(d) {
-    paste(readLines(paste0(base, "/", d, "/"), warn = FALSE), collapse = "\n")
-  }, character(1))
+read_listings <- function(majors, base = CRAN_BASE,
+                          read_page = function(url) paste(readLines(url, warn = FALSE), collapse = "\n")) {
+  folders <- paste0("R-", majors)
+  html <- vapply(folders, function(d) read_page(paste0(base, "/", d, "/")), character(1))
+  empty <- vapply(html, function(h) nrow(release_listing(h)) == 0L, logical(1))
+  if (any(empty)) {
+    stop("no R tarball is listed in ", paste(folders[empty], collapse = ", "), " of ", base)
+  }
   all_html <- paste(html, collapse = "\n")
   listing <- release_listing(all_html)
   listing$recommended_tarball <- vapply(listing$r_version, recommended_tarball,
