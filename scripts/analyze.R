@@ -233,6 +233,7 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
   limit <- .analyzer_limit()
   read <- list()
   failed <- character()
+  not_run <- character()
   for (package in present) {
     dir <- package_dir(src_root, package, r_version)
     r_names <- name_r_files(dir)
@@ -240,6 +241,8 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
       code <- read_r_code(dir, package)
       m <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit)
       check_r_code_seen(m, code)
+      scripts <- measure_data_scripts(attr(m, "datasets"), dir, limit = limit)
+      attr(m, "datasets") <- scripts$datasets
       m
     }, error = function(e) e)
     if (inherits(metrics, "condition")) {
@@ -251,8 +254,13 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
       rows$offered <- data.frame(package = package, version = r_version, names = json_array(code$offered),
                                  stringsAsFactors = FALSE)
       read[[package]] <- rows
+      if (length(scripts$not_run)) not_run <- c(not_run, paste(package, scripts$not_run))
     }
     unlink(dir, recursive = TRUE, force = TRUE)
+  }
+  if (length(not_run)) {
+    message(sprintf("R %s: data scripts that could not be run, whose datasets stay without values: %s",
+                    r_version, paste(not_run, collapse = "; ")))
   }
 
   stack <- function(name, empty) {

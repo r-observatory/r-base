@@ -68,3 +68,19 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
   }
   out
 }
+
+# A release tarball holding these files, named by their path in it.
+tarball_of <- function(version, files, env = parent.frame()) {
+  stage <- withr::local_tempdir()
+  for (f in names(files)) {
+    path <- file.path(stage, paste0("R-", version), f)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeLines(files[[f]], path)
+  }
+  out <- file.path(withr::local_tempdir(.local_envir = env), paste0("R-", version, ".tar.gz"))
+  withr::with_dir(stage, utils::tar(out, paste0("R-", version), compression = "gzip", tar = "internal"))
+  out
+}
+
+# A src/main/names.c with one primitive, which every release needs for base.
+TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")

@@ -429,9 +429,20 @@ fetch_release <- function(io, rel) {
   })
 }
 
+# The datasets kept as R scripts that have values stored for a release and none in `datasets`, a
+# new read of it: their script failed, or did not make them this time. Named package::name.
+lost_script_values <- function(con, version, datasets) {
+  stored <- DBI::dbGetQuery(con, "SELECT package || '::' || name AS name FROM rbase_dataset_versions
+                                  WHERE version = ? AND format = 'script' AND content_id IS NOT NULL
+                                  ORDER BY package, name", params = list(version))$name
+  read <- datasets[!is.na(datasets$content_fp), , drop = FALSE]
+  setdiff(stored, paste0(read$package, "::", read$name))
+}
+
 # Analyse one fetched release and replace all its rows: code, release tables, read state.
 # A release that has code keeps every row when the analyser fails on it or on one of its
-# packages; one that has none gets the failure as its outcome.
+# packages, or when a script that gave a dataset its values gives none; one that has no code
+# gets the failure as its outcome.
 # @return list(failed), why the release was kept as it was, or list(fallback), the releases
 #   that became the newest with code of a package, because this one no longer has code for it.
 store_release <- function(con, io, rel, got) {
@@ -451,6 +462,11 @@ store_release <- function(con, io, rel, got) {
       state <- a$read_state
     }
     if (state$outcome != "ok" && v %in% stored_code(con)$version) return(list(failed = state$outcome))
+    lost <- lost_script_values(con, v, a$datasets)
+    if (length(lost)) {
+      return(list(failed = sprintf("no values any more for %s; the log says which data script could not be run",
+                                   paste(lost, collapse = ", "))))
+    }
   }
   clear_code_rows(con, v)
   if (!is.null(a)) write_code_rows(con, a, v)
@@ -562,7 +578,7 @@ if (sys.nframe() == 0L) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
-  for (f in c("release_text", "export", "r_code", "analyze")) source(file.path("scripts", paste0(f, ".R")))
+  for (f in c("release_text", "export", "r_code", "data_scripts", "analyze")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
   summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")
