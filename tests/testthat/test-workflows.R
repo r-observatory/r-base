@@ -29,3 +29,11 @@ test_that("no workflow step decides by gh release view whether the release is th
   expect_true(any(grepl("scripts/prior.R out", scripts)))
   expect_true(any(grepl("scripts/publish.R out", scripts)))
 })
+
+test_that("the test workflow can only read, and ends", {
+  yml <- workflow("test.yml")
+  at <- which(yml == "permissions:")
+  expect_length(at, 1L)
+  expect_identical(yml[at + 1:2], c("  contents: read", ""))
+  expect_match(yml, "^    timeout-minutes: [0-9]+$", all = FALSE)
+})
