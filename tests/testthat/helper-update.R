@@ -9,17 +9,25 @@ FAKE_AUTHORS <- c(
 # `releases` are the versions CRAN lists. `exports` maps a version to the names the
 # analyser finds exported (default "f"); a version in `no_namespace` has no
 # NAMESPACE, so its n_exports is NA. A version in `download_fails` cannot be
-# downloaded, and one in `damaged` comes cut short. Every tarball holds base, as R's do;
-# the analyser finds code in `packages` only. `commits` is how many commits trunk has.
+# downloaded; one named in `flaky` can after that many failures; one in `damaged` comes
+# cut short. `partly_fails` maps a version to the packages the analyser fails on there.
+# `without` maps a version to the packages it does not ship. Every tarball holds base, as
+# R's do; the analyser finds code in `packages` only. A version in `same_data` holds the
+# dataset of the version it maps to. `commits` is how many commits trunk has. The
+# tarballs are kept until the test of `env` ends.
 # `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
 # commits() call was given, `majors()` the major versions whose folders were asked for.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
                     commits = 0L, exports = list(), no_namespace = character(),
-                    download_fails = character(), damaged = character()) {
-  dir <- withr::local_tempdir(.local_envir = parent.frame())
+                    download_fails = character(), damaged = character(), flaky = integer(),
+                    partly_fails = list(), without = list(), same_data = character(),
+                    env = parent.frame()) {
+  dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
   log$files <- character()
   log$since <- list()
+  log$paused <- integer()
+  shipped <- function(version) setdiff(packages, without[[version]])
   listing <- data.frame(r_version = releases, tarball = paste0("R-", releases, ".tar.gz"),
                         recommended_tarball = NA_character_, stringsAsFactors = FALSE)
   rhub <- lapply(seq_along(releases), function(i) {
@@ -34,13 +42,18 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     download = function(file) {
       log$files <- c(log$files, file)
       version <- sub("^R-(.*)\\.tar\\.gz$", "\\1", file)
-      if (version %in% download_fails) stop("the download failed")
-      path <- make_r_tarball(dir, version, union("base", packages))
+      tries <- sum(log$files == file)
+      if (version %in% download_fails || tries <= sum(flaky[names(flaky) == version])) {
+        stop("the download failed")
+      }
+      path <- make_r_tarball(dir, version, union("base", shipped(version)))
       if (version %in% damaged) {
         writeBin(readBin(path, "raw", file.size(path) %/% 2), path)
       }
       path
     },
+    pause = function(n) log$paused <- c(log$paused, n),
+    paused = function() log$paused,
     authors_text = function() FAKE_AUTHORS,
     accounts = function() data.frame(account = "ripley", name = "Brian Ripley",
                                      stringsAsFactors = FALSE),
@@ -57,10 +70,12 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     analyzer = function(path, r_version, released = NA) {
       if (r_version %in% analyzer_fails) stop("cannot read this release")
       fns <- exports[[r_version]] %||% "f"
-      each <- function(f) do.call(rbind, lapply(packages, f))
+      failed <- intersect(partly_fails[[r_version]], shipped(r_version))
+      each <- function(f) do.call(rbind, lapply(setdiff(shipped(r_version), failed), f)) %||% data.frame()
       ds <- .empty_datasets_df()[1, ]
       ds$name <- "d"; ds$file <- "data/d.rda"; ds$internal <- FALSE; ds$class <- "data.frame"
-      ds$kind <- "table"; ds$confidence <- "exact"; ds$content_fp <- paste0("cf", r_version)
+      ds$kind <- "table"; ds$confidence <- "exact"; ds$row_sketch <- "[]"
+      ds$content_fp <- paste0("cf", if (r_version %in% names(same_data)) same_data[[r_version]] else r_version)
       ds$schema_fp <- "sf"; ds$nrow <- 1L; ds$ncol <- 1L; ds$columns <- "[]"
       list(summary = each(function(p) data.frame(package = p, version = r_version,
                                                  released = released, loc_r = 1L,
@@ -83,7 +98,10 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
              package = p, version = r_version, field = "RoxygenNote",
              value = paste0("v", r_version), value_truncated = 0L, stringsAsFactors = FALSE)),
            read_state = data.frame(r_version = r_version, read_at = "2026-12-17T00:00:00Z",
-                                   analyzer_version = "stub", outcome = "ok",
+                                   analyzer_version = "stub",
+                                   outcome = if (length(failed)) {
+                                     paste0(failed, ": cannot read this package", collapse = "; ")
+                                   } else "ok",
                                    stringsAsFactors = FALSE))
     },
     downloaded = function() log$files,
@@ -92,6 +110,17 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))
+
+query <- function(out, sql) {
+  con <- update_db(out)
+  on.exit(DBI::dbDisconnect(con))
+  DBI::dbGetQuery(con, sql)
+}
+
+api_history <- function(out) {
+  query(out, "SELECT version, n_exports, exports_added, exports_removed
+              FROM rbase_api_history ORDER BY version")
+}
 
 # One day of the workflow, with the directory `release` for the `current` release: fetch
 # what is published, run, and put back the files the run says to publish.
@@ -110,4 +139,23 @@ read_manifest_of <- function(release) jsonlite::read_json(file.path(release, "ma
 edit_manifest <- function(release, ...) {
   path <- file.path(release, "manifest.json")
   jsonlite::write_json(utils::modifyList(jsonlite::read_json(path), list(...)), path, auto_unbox = TRUE)
+}
+
+# Every rbase_* table as text, with columns and rows in one order, to compare databases
+# built in different ways. read_at is left out. content_id is only the order in which the
+# contents were first met, so each is written as the content it stands for.
+all_tables <- function(dir) {
+  con <- update_db(dir)
+  on.exit(DBI::dbDisconnect(con))
+  names <- grep("^rbase_", DBI::dbListTables(con), value = TRUE)
+  ids <- DBI::dbGetQuery(con, "SELECT content_id, profile_fp, fp_algo_version FROM rbase_dataset_contents")
+  lapply(stats::setNames(names, names), function(t) {
+    df <- DBI::dbGetQuery(con, sprintf('SELECT * FROM "%s"', t))
+    df <- df[setdiff(sort(names(df)), "read_at")]
+    for (k in intersect(names(df), c("content_id", "current_content_id"))) {
+      df[[k]] <- paste(ids$profile_fp, ids$fp_algo_version)[match(df[[k]], ids$content_id)]
+    }
+    rows <- do.call(paste, c(lapply(df, function(x) ifelse(is.na(x), "<NA>", as.character(x))), sep = " | "))
+    list(columns = names(df), rows = sort(rows, method = "radix"))
+  })
 }

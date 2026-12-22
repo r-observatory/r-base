@@ -1,9 +1,3 @@
-query <- function(out, sql) {
-  con <- update_db(out)
-  on.exit(DBI::dbDisconnect(con))
-  DBI::dbGetQuery(con, sql)
-}
-
 test_that("a run reads only the releases it has not read, oldest first, within its budget", {
   io <- fake_io(releases = c("4.5.0", "4.5.1", "4.6.2"))
   out <- withr::local_tempdir()
@@ -134,11 +128,6 @@ test_that("the manifest names the database, and says when every release has been
   expect_true(jsonlite::read_json(file.path(out, "manifest.json"))$complete)
 })
 
-api_history <- function(out) {
-  query(out, "SELECT version, n_exports, exports_added, exports_removed
-              FROM rbase_api_history ORDER BY version")
-}
-
 test_that("two releases with no NAMESPACE are compared, each name once", {
   out <- withr::local_tempdir()
   io <- fake_io(releases = c("4.5.0", "4.6.2"), packages = "base",
@@ -171,19 +160,20 @@ test_that("a package that gains or loses its NAMESPACE is not compared across th
   expect_identical(api$exports_removed, c(NA_character_, NA_character_))
 })
 
-test_that("an older release read after a newer one is compared with nothing", {
+test_that("an older release read after a newer one is compared, and so is the newer one again", {
   out <- withr::local_tempdir()
   run_update(fake_io(releases = c("4.4.0", "4.6.2"), packages = "stats",
                      exports = list("4.4.0" = "a", "4.6.2" = "c")), out)
+  expect_identical(api_history(out)$exports_removed, c(NA, '["a"]'))
   run_update(fake_io(releases = c("4.4.0", "4.5.0", "4.6.2"), packages = "stats",
                      exports = list("4.5.0" = "b")), out)
   api <- api_history(out)
   expect_identical(api$version, c("4.4.0", "4.5.0", "4.6.2"))
-  expect_identical(api$exports_added, c(NA, NA, '["c"]'))
-  expect_identical(api$exports_removed, c(NA, NA, '["a"]'))
+  expect_identical(api$exports_added, c(NA, '["b"]', '["c"]'))
+  expect_identical(api$exports_removed, c(NA, '["a"]', '["b"]'))
 })
 
-test_that("a release is not compared across one that has not been read", {
+test_that("a release is not compared across one that has not been read, and is once that is read", {
   out <- withr::local_tempdir()
   releases <- c("4.5.0", "4.6.0", "4.6.2")
   exports <- list("4.5.0" = "a", "4.6.0" = "b", "4.6.2" = "c")
@@ -196,8 +186,8 @@ test_that("a release is not compared across one that has not been read", {
   run_update(fake_io(releases = releases, packages = "stats", exports = exports), out)
   api <- api_history(out)
   expect_identical(api$version, releases)
-  expect_identical(api$exports_added, rep(NA_character_, 3))
-  expect_identical(api$exports_removed, rep(NA_character_, 3))
+  expect_identical(api$exports_added, c(NA, '["b"]', '["c"]'))
+  expect_identical(api$exports_removed, c(NA, '["a"]', '["b"]'))
 })
 
 test_that("a release still unread from an earlier run is a gap, for the next release only", {
@@ -214,20 +204,44 @@ test_that("a release still unread from an earlier run is a gap, for the next rel
   expect_identical(api$exports_removed, c(NA, NA, '["c"]'))
 })
 
-test_that("a release that was read with no analysis, or without the package, is not a gap", {
-  out <- withr::local_tempdir()
-  run_update(fake_io(releases = c("4.5.0", "4.6.0", "4.6.2"), packages = "stats",
-                     analyzer_fails = "4.6.0", exports = list("4.6.2" = "c")), out)
-  expect_identical(api_history(out)$exports_added, c(NA, '["c"]'))
+test_that("a release that appears between two compared ones and cannot be read undoes the comparison", {
+  release <- withr::local_tempdir()
+  exports <- list("4.5.0" = "a", "4.6.0" = "c")
+  run_day(fake_io(releases = c("4.5.0", "4.6.0"), packages = "stats", exports = exports), release)
+  expect_identical(api_history(release)$exports_added, c(NA, '["c"]'))
+  got <- run_day(fake_io(releases = c("4.5.0", "4.5.3", "4.6.0"), packages = "stats",
+                         download_fails = "4.5.3"), release)
+  expect_true(got$changed)
+  expect_identical(api_history(release)$exports_added, c(NA_character_, NA_character_))
+})
 
+test_that("a release the analyser failed on is a gap, for the packages it failed on and shipped", {
+  releases <- c("4.5.0", "4.6.0", "4.6.2")
+  added <- function(package, ...) {
+    out <- withr::local_tempdir()
+    run_update(fake_io(releases = releases, packages = c("stats", "grid"),
+                       exports = list("4.6.2" = "c"), ...), out)
+    query(out, sprintf("SELECT exports_added FROM rbase_api_history
+                        WHERE package = '%s' AND version = '4.6.2'", package))$exports_added
+  }
+  expect_identical(added("stats", analyzer_fails = "4.6.0"), NA_character_)
+  expect_identical(added("stats", partly_fails = list("4.6.0" = "stats")), NA_character_)
+  expect_identical(added("grid", partly_fails = list("4.6.0" = "stats")), '["c"]')
+  # A release that did not ship the package is not between the two.
+  expect_identical(added("stats", without = list("4.6.0" = "stats")), '["c"]')
+  expect_identical(added("stats", without = list("4.6.0" = "stats"), analyzer_fails = "4.6.0"), '["c"]')
+})
+
+test_that("a download is tried three times, with a wait between", {
   out <- withr::local_tempdir()
-  run_update(fake_io(releases = "4.5.0", packages = c("base", "stats")), out)
-  run_update(fake_io(releases = c("4.5.0", "4.6.0"), packages = "stats"), out)
-  run_update(fake_io(releases = c("4.5.0", "4.6.0", "4.6.2"), packages = c("base", "stats"),
-                     exports = list("4.6.2" = "c")), out)
-  base <- query(out, "SELECT exports_added FROM rbase_api_history
-                      WHERE package = 'base' AND version = '4.6.2'")
-  expect_identical(base$exports_added, '["c"]')
+  io <- fake_io(releases = c("4.5.0", "4.6.0"), flaky = c("4.5.0" = 2L))
+  expect_identical(suppressMessages(run_update(io, out))$remaining, 0L)
+  expect_identical(io$downloaded(), c(rep("R-4.5.0.tar.gz", 3L), "R-4.6.0.tar.gz"))
+  expect_identical(io$paused(), 1:2)
+
+  io <- fake_io(releases = "4.5.0", flaky = c("4.5.0" = 3L))
+  expect_identical(suppressMessages(run_update(io, withr::local_tempdir()))$remaining, 1L)
+  expect_length(io$downloaded(), 3L)
 })
 
 test_that("a release list that lacks a stored release stops the run before anything is written", {
@@ -266,4 +280,22 @@ test_that("CRAN's folders are asked for by the major versions r-hub lists", {
   run_day(io, release)
   expect_identical(io$majors(), 0:5)
   expect_identical(unique(query(release, "SELECT current_r_version v FROM rbase_packages")$v), "5.0.0")
+})
+
+test_that("a file is downloaded whole or not at all", {
+  dir <- withr::local_tempdir()
+  url <- function(name) paste0("file://", file.path(normalizePath(dir), name))
+  writeLines("content", file.path(dir, "a.tgz"))
+  dest <- file.path(dir, "got")
+  expect_identical(download_whole(url("a.tgz"), dest), dest)
+  expect_identical(readLines(dest), "content")
+  expect_error(download_whole(url("gone.tgz"), dest), "could not download .*gone.tgz")
+  expect_false(file.exists(dest))
+  # Fewer bytes than promised is a warning in download.file(), and the file is cut.
+  local_mocked_bindings(download.file = function(url, dest, ...) {
+    writeLines("cut", dest)
+    warning("downloaded length 4 != reported length 9")
+  }, .package = "utils")
+  expect_error(download_whole(url("a.tgz"), dest), "downloaded length 4")
+  expect_false(file.exists(dest))
 })

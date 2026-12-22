@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "0 6 * * *"
   workflow_dispatch:
+    inputs:
+      reread:
+        description: "R releases to read again, separated by commas or spaces (4.6.2, 4.5.0). Leave empty for a normal run."
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -114,7 +120,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: Rscript scripts/prior.R out
 
+      # REREAD goes through the environment, never into the script's text. update.R stops
+      # on anything in it that is not a listed release.
       - name: Build r-base.db
+        env:
+          REREAD: ${{ inputs.reread }}
         run: Rscript scripts/update.R out
 
       # The manifest is published on every run, because the data merge waits for its
