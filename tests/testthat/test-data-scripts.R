@@ -174,6 +174,10 @@ test_that("a script that cannot be run leaves its dataset as it was, and is name
   expect_identical(got["old", "confidence"], "needs_r")
   expect_true(is.na(got["old", "content_fp"]))
   expect_identical(got["ok", "length"], 3L)
+  # Also when no script of the package ran.
+  tb <- datasets_tarball("1.0.1", list("data/old.R" = "old _ 1"))
+  expect_message(got <- analyze_release(tb, "1.0.1"), "datasets data/old.R")
+  expect_identical(c(got$datasets$name, got$datasets$confidence), c("old", "needs_r"))
 })
 
 test_that("a script whose saved objects the analyser cannot read keeps its row, and is named", {
