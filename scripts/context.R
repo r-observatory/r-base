@@ -54,7 +54,8 @@ parse_dcf <- function(text) {
 #'
 #' Handles the directives used by CRAN packages:
 #'   export(sym, ...)           -> $exports (character vector)
-#'   exportPattern("regex")     -> $exports (the pattern string prefixed "pattern:")
+#'   exportPattern("regex", ...) -> $exports (each string as R reads it, escapes
+#'                                 decoded, prefixed "pattern:")
 #'   S3method(generic, class)   -> $S3method ("generic.class" strings)
 #'   importFrom(pkg, fn, ...)   -> $importFrom ("pkg::fn" strings)
 #'   useDynLib(lib, sym, ...)   -> $useDynLib (lib name and "lib::sym" for named syms)
@@ -87,8 +88,10 @@ parse_namespace <- function(text) {
   buf <- ""
   depth <- 0L
   for (ln in lines) {
-    opens  <- nchar(gsub("[^(]", "", ln))
-    closes <- nchar(gsub("[^)]", "", ln))
+    # A paren inside a quoted name or pattern opens and closes nothing.
+    code   <- gsub("\"(\\\\.|[^\"\\\\])*\"|'(\\\\.|[^'\\\\])*'", "", ln)
+    opens  <- nchar(gsub("[^(]", "", code))
+    closes <- nchar(gsub("[^)]", "", code))
     if (!nzchar(buf) && opens == 0L && closes == 0L) {
       # No parens at all -- just a bare identifier line, pass through
       collapsed <- c(collapsed, ln)
@@ -137,9 +140,14 @@ parse_namespace <- function(text) {
       result$exports <- c(result$exports, args)
 
     } else if (directive == "exportPattern") {
-      pat <- trimws(inner)
-      pat <- gsub('^["\']|["\']$', "", pat)
-      if (nzchar(pat)) result$exports <- c(result$exports, paste0("pattern:", pat))
+      # Parsed, never evaluated, so "^\\\\." in the file is the pattern ^\\. that
+      # R matches with. Text R cannot parse is kept as written.
+      pat <- tryCatch(
+        vapply(as.list(parse(text = paste0("c(", inner, ")"), keep.source = FALSE)[[1L]])[-1L],
+               as.character, character(1L)),
+        error = function(e) gsub('^["\']|["\']$', "", trimws(inner)))
+      pat <- pat[nzchar(pat)]
+      if (length(pat)) result$exports <- c(result$exports, paste0("pattern:", pat))
 
     } else if (directive == "S3method") {
       args <- parse_args(inner)

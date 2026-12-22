@@ -7,11 +7,12 @@ FAKE_AUTHORS <- c(
   "plus Carol White up to March 2020 and Dan Brown up to May 2019.")
 
 # `releases` are the versions CRAN lists. `exports` maps a version to the names the
-# analyser finds exported (default "f"). `commits` is how many commits trunk has.
+# analyser finds exported (default "f"); a version in `no_namespace` has no
+# NAMESPACE, so its n_exports is NA. `commits` is how many commits trunk has.
 # `downloaded()` lists the tarballs fetched so far, `since()` the since_date each
 # commits() call was given.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
-                    commits = 0L, exports = list()) {
+                    commits = 0L, exports = list(), no_namespace = character()) {
   dir <- withr::local_tempdir(.local_envir = parent.frame())
   log <- new.env()
   log$files <- character()
@@ -60,7 +61,9 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
            api = each(function(p) data.frame(package = p, version = r_version,
                                              exports_added = NA_character_,
                                              exports_removed = NA_character_,
-                                             n_exports = length(fns), stringsAsFactors = FALSE)),
+                                             n_exports = if (r_version %in% no_namespace) NA_integer_
+                                                         else length(fns),
+                                             stringsAsFactors = FALSE)),
            datasets = each(function(p) cbind(package = p, version = r_version, is_current = 1L,
                                              fp_algo_version = FP_ALGO_VERSION, ds,
                                              stringsAsFactors = FALSE)),

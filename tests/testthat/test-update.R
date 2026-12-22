@@ -119,3 +119,52 @@ test_that("the manifest names the database, and says when every release has been
   run_update(io, out)
   expect_true(jsonlite::read_json(file.path(out, "manifest.json"))$complete)
 })
+
+api_history <- function(out) {
+  query(out, "SELECT version, n_exports, exports_added, exports_removed
+              FROM rbase_api_history ORDER BY version")
+}
+
+test_that("two releases with no NAMESPACE are compared, each name once", {
+  out <- withr::local_tempdir()
+  io <- fake_io(releases = c("4.5.0", "4.6.2"), packages = "base",
+                exports = list("4.5.0" = c("a", "a", "b"), "4.6.2" = c("b", "c", "c")),
+                no_namespace = c("4.5.0", "4.6.2"))
+  run_update(io, out)
+  api <- api_history(out)
+  expect_identical(api$n_exports, c(NA_integer_, NA_integer_))
+  expect_identical(api$exports_added, c(NA, '["c"]'))
+  expect_identical(api$exports_removed, c(NA, '["a"]'))
+  # The release compared against still has its function rows.
+  expect_identical(query(out, "SELECT COUNT(*) n FROM rbase_functions WHERE version = '4.5.0'")$n, 3L)
+})
+
+test_that("a package that gains or loses its NAMESPACE is not compared across the change", {
+  out <- withr::local_tempdir()
+  io <- fake_io(releases = c("1.6.2", "1.7.0", "1.7.1"), packages = "stats",
+                exports = list("1.6.2" = c("a", "helper"), "1.7.0" = "a", "1.7.1" = c("a", "b")),
+                no_namespace = "1.6.2")
+  run_update(io, out)
+  api <- api_history(out)
+  expect_identical(api$exports_added, c(NA, NA, '["b"]'))
+  expect_identical(api$exports_removed, c(NA, NA, "[]"))
+
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = c("1.7.0", "1.7.1"), packages = "stats",
+                     exports = list("1.7.1" = "b"), no_namespace = "1.7.1"), out)
+  api <- api_history(out)
+  expect_identical(api$exports_added, c(NA_character_, NA_character_))
+  expect_identical(api$exports_removed, c(NA_character_, NA_character_))
+})
+
+test_that("an older release read after a newer one is compared with nothing", {
+  out <- withr::local_tempdir()
+  run_update(fake_io(releases = c("4.4.0", "4.6.2"), packages = "stats",
+                     exports = list("4.4.0" = "a", "4.6.2" = "c")), out)
+  run_update(fake_io(releases = c("4.4.0", "4.5.0", "4.6.2"), packages = "stats",
+                     exports = list("4.5.0" = "b")), out)
+  api <- api_history(out)
+  expect_identical(api$version, c("4.4.0", "4.5.0", "4.6.2"))
+  expect_identical(api$exports_added, c(NA, NA, '["c"]'))
+  expect_identical(api$exports_removed, c(NA, NA, '["a"]'))
+})

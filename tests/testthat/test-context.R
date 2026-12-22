@@ -314,3 +314,8 @@ test_that("a cap while reading a file reads it again rather than as empty", {
   # An empty NAMESPACE here would read as every export removed.
   expect_identical(ctx$namespace$exports, c("foo", "bar"))
 })
+
+test_that("parse_namespace reads exportPattern() strings as R does", {
+  ns <- parse_namespace(c('exportPattern("^\\\\.__C__", "^\\\\(")\nexport(a)'))
+  expect_identical(ns$exports, c("pattern:^\\.__C__", "pattern:^\\(", "a"))
+})

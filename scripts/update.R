@@ -112,20 +112,24 @@ write_code_rows <- function(con, a, version) {
   latest <- packages[newest == version]
 
   # Exports added and removed against the package's previous analysed release.
+  # Both stay NULL on its first, when a newer release is already stored, and when
+  # one of the two has a NAMESPACE (n_exports known) and the other does not: the
+  # helpers it hides would read as removed functions.
   api <- a$api
   for (i in seq_len(nrow(api))) {
     p <- api$package[i]
     before <- stored$version[stored$package == p]
+    if (any(numeric_version(before) > numeric_version(version))) next
     before <- before[numeric_version(before) < numeric_version(version)]
-    if (!length(before) || is.na(api$n_exports[i])) next
+    if (!length(before)) next
     prev <- newest_version(before)
     prev_n <- if (has("rbase_api_history")) {
       DBI::dbGetQuery(con, "SELECT n_exports FROM rbase_api_history WHERE package = ? AND version = ?",
                       params = list(p, prev))$n_exports
     } else {
-      NA_integer_
+      integer()
     }
-    if (length(prev_n) != 1L || is.na(prev_n)) next
+    if (length(prev_n) != 1L || is.na(prev_n) != is.na(api$n_exports[i])) next
     was <- DBI::dbGetQuery(con, "SELECT name FROM rbase_functions
                                  WHERE package = ? AND version = ? AND exported = 1",
                            params = list(p, prev))$name
