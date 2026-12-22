@@ -60,31 +60,51 @@ test_that("reading again a release that was read well changes nothing", {
   expect_same_tables(tables_after(list(world()), list(world(), reread = RELEASES)))
 })
 
-test_that("a re-read that fails leaves the tables of a first read that failed", {
+test_that("a re-read that fails stops the run, and the published tables are what they were", {
+  release <- withr::local_tempdir()
+  run_day(world(), release)
+  fails <- function(io, v) expect_error(run_day(io, release, reread = v), "nothing is published", label = v)
   for (v in RELEASES) {
-    fails <- world(analyzer_fails = v)
-    expect_same_tables(tables_after(list(world()), list(fails, reread = v)), tables_after(list(fails)), label = v)
-    partly <- world(partly_fails = stats::setNames(list(c("base", "stats")), v))
-    expect_same_tables(tables_after(list(world()), list(partly, reread = v)), tables_after(list(partly)),
-                       label = paste("part of", v))
+    fails(world(analyzer_fails = v), v)
+    fails(world(partly_fails = stats::setNames(list(c("base", "stats")), v)), v)
+    fails(world(download_fails = v), v)
   }
-  fails <- world(analyzer_fails = RELEASES[5:6])
-  expect_same_tables(tables_after(list(world()), list(fails, reread = RELEASES[5:6])), tables_after(list(fails)))
+  expect_same_tables(all_tables(release))
 })
 
 test_that("any mix of failures, budgets and repairs gives the same tables", {
-  some <- function() RELEASES[stats::runif(length(RELEASES)) < 0.35]
+  some <- function(p = 0.35) RELEASES[stats::runif(length(RELEASES)) < p]
+  # Each release's outcome in the published database, and the releases that have code.
+  state <- function(release) {
+    if (!file.exists(file.path(release, "r-base.db"))) return(list(outcome = c(none = "")[0], code = character()))
+    s <- query(release, "SELECT r_version, outcome FROM rbase_read_state")
+    con <- update_db(release)
+    on.exit(DBI::dbDisconnect(con))
+    list(outcome = stats::setNames(s$outcome, s$r_version), code = stored_code(con)$version)
+  }
   withr::local_seed(20261222)
-  for (trial in 1:6) {
+  days <- character()
+  for (trial in 1:8) {
     release <- withr::local_tempdir()
     for (day in 1:4) {
-      listed <- if (file.exists(file.path(release, "r-base.db"))) {
-        query(release, "SELECT r_version FROM rbase_read_state")$r_version
-      }
+      before <- state(release)$outcome
+      reread <- intersect(some(0.25), names(before))
       partly <- some()
-      run_day(world(download_fails = some(), analyzer_fails = some(),
-                    partly_fails = stats::setNames(rep(list("base"), length(partly)), partly)),
-              release, budget_releases = sample(1:4, 1), reread = intersect(some(), listed))
+      got <- tryCatch(
+        run_day(world(download_fails = some(), analyzer_fails = some(),
+                      partly_fails = stats::setNames(rep(list("base"), length(partly)), partly)),
+                release, budget_releases = sample(1:4, 1), reread = reread),
+        error = function(e) conditionMessage(e))
+      days <- c(days, if (length(reread) == 0L) "ordinary" else if (is.list(got)) "read again" else "stopped")
+      after <- state(release)
+      # What was read well stays so, and no release with code is ever published as unread.
+      well <- before[before == "ok"]
+      expect_identical(after$outcome[names(well)], well)
+      expect_length(setdiff(after$code, names(after$outcome)), 0L)
+      if (is.character(got)) {
+        expect_match(got, "nothing is published")
+        expect_gt(length(reread), 0L)
+      }
     }
     # Repair: read what is unread, then again what failed.
     run_day(world(), release)
@@ -94,4 +114,5 @@ test_that("any mix of failures, budgets and repairs gives the same tables", {
     expect_length(read_manifest_of(release)$analyser_failures, 0L)
     expect_true(read_manifest_of(release)$complete)
   }
+  expect_setequal(days, c("ordinary", "read again", "stopped"))
 })

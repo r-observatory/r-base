@@ -11,6 +11,7 @@
 # replaces what the one before it wrote.
 
 UPDATE_DB <- "r-base.db"
+UPDATE_MANIFEST <- "manifest.json"
 
 # The tables this script owns. The copied writers create the code, dataset and
 # text tables. rbase_attached is pipeline state, like rbase_read_state: the
@@ -105,9 +106,10 @@ newest_code <- function(con) {
   vapply(split(code$version, code$package), newest_version, character(1))
 }
 
-# Remove what an earlier read of a release wrote to the code tables: a package that is
-# not read this time would keep its old rows. The latest-only rows go when they are this
-# release's. A release never read has none, and is left at the first line.
+# Remove what an earlier read of a release wrote to the code tables, once a new read of it
+# has worked: a package it no longer has code for would keep its old rows. The latest-only
+# rows go when they are this release's. A release never read has none, and is left at the
+# first line.
 clear_code_rows <- function(con, version) {
   if (!version %in% stored_code(con)$version) return(invisible(NULL))
   keys <- data.frame(package = BASE_PACKAGES, version = version)
@@ -281,15 +283,19 @@ check_release_list <- function(con, releases) {
 #'   where this run's are left.
 #' @param budget_releases the most releases to read this run.
 #' @param reread releases to read again in this run, whatever the budget. A name that is
-#'   not in the list of releases stops the run.
+#'   not in the list of releases stops the run at once; one that cannot be read again stops
+#'   it after the last release, with no manifest and so nothing to publish.
 #' @return list(changed, remaining): whether the database differs from the prior
 #'   one, and how many releases are still unread.
 run_update <- function(io, out_dir, budget_releases = 40L, reread = character()) {
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
   db_path <- file.path(out_dir, UPDATE_DB)
   existed <- file.exists(db_path)
-  # What is published, described before this run opens the file and rewrites it.
+  # What is published, described before this run opens the file and rewrites it. Its
+  # manifest is taken out of out_dir until this run writes one: scripts/publish.R needs a
+  # manifest, so what a stopped run leaves behind cannot be published.
   prior <- if (existed) describe_db(db_path)
+  published <- take_manifest(out_dir)
   con <- open_or_init_db(db_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   .ensure_dataset_tables(con)
@@ -320,12 +326,14 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
     DBI::dbExecute(con, "UPDATE rbase_releases SET seq = ? WHERE r_version = ?",
                    params = list(as.integer(known$seq), known$r_version))
   }
-  # A release to be read again is an unread one, and stays so if this run cannot read it.
+  # To be read again is to be unread. A run that cannot read one of these stops below, so
+  # no database is published in which a release has lost the mark that it was read.
   forget <- function(versions) {
-    if (length(versions) == 0L) return(0L)
-    DBI::dbExecute(con, "DELETE FROM rbase_read_state WHERE r_version = ?", params = list(versions))
+    if (length(versions)) {
+      DBI::dbExecute(con, "DELETE FROM rbase_read_state WHERE r_version = ?", params = list(versions))
+    }
   }
-  forgotten <- forget(reread)
+  forget(reread)
   unread <- function() {
     setdiff(releases$r_version, DBI::dbGetQuery(con, "SELECT r_version FROM rbase_read_state")$r_version)
   }
@@ -334,35 +342,63 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   todo <- pending[asked | cumsum(!asked) <= budget_releases - sum(asked)]
 
   n_read <- 0L
+  because <- character()   # the release asked for that led to reading another, named by the other
+  failed <- character()    # why a release could not be read again, named by the release
   while (length(todo)) {
-    rel <- releases[releases$r_version == todo[1], , drop = FALSE]
+    v <- todo[1]
     todo <- todo[-1]
+    rel <- releases[releases$r_version == v, , drop = FALSE]
     got <- fetch_release(io, rel)
-    if (is.null(got)) next
+    if (is.null(got$failed)) {
+      got <- c(got, store_release(con, io, rel, got))
+      unlink(got$paths)
+    } else if (!v %in% c(reread, names(because))) {
+      message(sprintf("R %s: %s; left for the next run", v, got$failed))
+      next
+    }
+    if (!is.null(got$failed)) {
+      message(sprintf("R %s: could not be read again: %s", v, got$failed))
+      failed[v] <- got$failed
+      next
+    }
+    n_read <- n_read + 1L
     # When the newest code of a package has gone with this read, the release before it
     # is the newest again. Its latest-only rows are not stored, so it is read again too.
-    fallback <- store_release(con, io, rel, got)
-    unlink(got$paths)
-    n_read <- n_read + 1L
-    forgotten <- forgotten + forget(fallback)
+    fallback <- setdiff(got$fallback, names(failed))
+    forget(fallback)
+    because[setdiff(fallback, reread)] <- if (v %in% names(because)) because[[v]] else v
     pending <- union(pending, fallback)
     todo <- union(todo, fallback)
   }
+  if (length(failed)) stop_unread(failed, because)
 
   rebuild_from_releases(con)
   compared <- compare_exports(con, releases$r_version, around = pending)
   remaining <- length(unread())
   failures <- analyser_failures(con)
-  changed <- !existed || n_read > 0L || forgotten > 0L || compared > 0L ||
-    !identical(before, change_snapshot(con))
+  changed <- !existed || n_read > 0L || compared > 0L || !identical(before, change_snapshot(con))
   DBI::dbDisconnect(con)
   on.exit()
-  write_manifest(out_dir, prior, changed = changed, complete = remaining == 0L, failures = failures)
+  write_manifest(out_dir, published, prior, changed = changed, complete = remaining == 0L,
+                 failures = failures)
   list(changed = changed, remaining = remaining)
 }
 
+# Stop the run for the releases that could not be read again, naming each with its reason.
+# simpleError(), because stop() cuts a long message short.
+stop_unread <- function(failed, because) {
+  failed <- failed[order(numeric_version(names(failed)))]
+  why <- ifelse(names(failed) %in% names(because),
+                sprintf(" (read again because of R %s)", because[names(failed)]), "")
+  stop(simpleError(paste(c(
+    "a release could not be read again, so nothing is published and the published rows stay as they are.",
+    sprintf("R %s%s: %s", names(failed), why, one_line(failed)),
+    paste("To go on, run the workflow again without them in `reread`. For one read again because of",
+          "another, leave out the other.")), collapse = "\n")))
+}
+
 # Download a release and read its tarball, trying each download three times.
-# @return list(paths, read), or NULL when it could not be; it is then left for the next run.
+# @return list(paths, read), or list(failed), why it could not be.
 fetch_release <- function(io, rel) {
   paths <- character()
   pause <- if (is.null(io$pause)) function(n) NULL else io$pause
@@ -372,34 +408,36 @@ fetch_release <- function(io, rel) {
     if (!is.na(rel$recommended_tarball)) paths <- c(paths, download(rel$recommended_tarball))
     list(paths = paths, read = read_tarball(paths[1], rel$r_version, paths[2]))
   }, error = function(e) {
-    message(sprintf("R %s: could not be downloaded or read, left for the next run: %s",
-                    rel$r_version, conditionMessage(e)))
     unlink(paths)
-    NULL
+    list(failed = paste("could not be downloaded or read:", conditionMessage(e)))
   })
 }
 
 # Analyse one fetched release and replace all its rows: code, release tables, read state.
-# @return the releases that became the newest with code of a package, because this one no
-#   longer has code for it.
+# A release that has code keeps every row when the analyser fails on it or on one of its
+# packages; one that has none gets the failure as its outcome.
+# @return list(failed), why the release was kept as it was, or list(fallback), the releases
+#   that became the newest with code of a package, because this one no longer has code for it.
 store_release <- function(con, io, rel, got) {
   v <- rel$r_version
   was_newest <- names(which(newest_code(con) == v))
+  a <- NULL
   state <- data.frame(r_version = v, read_at = now_utc(), analyzer_version = NA_character_,
                       outcome = "ok", stringsAsFactors = FALSE)
   if (numeric_version(v) < numeric_version(FIRST_ANALYSED)) {
-    clear_code_rows(con, v)
     state$outcome <- sprintf("not analysed: before %s", FIRST_ANALYSED)
   } else {
     a <- tryCatch(io$analyzer(got$paths[1], v, rel$released), error = function(e) e)
-    clear_code_rows(con, v)
     if (inherits(a, "condition")) {
       state$outcome <- paste("analyser failed:", conditionMessage(a))
+      a <- NULL
     } else {
-      write_code_rows(con, a, v)
       state <- a$read_state
     }
+    if (state$outcome != "ok" && v %in% stored_code(con)$version) return(list(failed = state$outcome))
   }
+  clear_code_rows(con, v)
+  if (!is.null(a)) write_code_rows(con, a, v)
 
   t <- tarball_tables(list(got$read), rel)
   DBI::dbWithTransaction(con, {
@@ -414,7 +452,7 @@ store_release <- function(con, io, rel, got) {
   })
   write_read_state(con, state[, .READ_STATE_COLS])
   now <- newest_code(con)
-  setdiff(unname(now[names(now) %in% was_newest]), v)
+  list(fallback = setdiff(unname(now[names(now) %in% was_newest]), v))
 }
 
 # A database file's size, hash and rows per table, read without changing it.
@@ -429,41 +467,51 @@ describe_db <- function(db_path) {
   list(db_bytes = file.size(db_path), db_sha256 = file_sha256(db_path), tables = tables)
 }
 
+# Read the manifest in out_dir and remove it.
+# @return its fields, or NULL when there is none or it cannot be read.
+take_manifest <- function(out_dir) {
+  path <- file.path(out_dir, UPDATE_MANIFEST)
+  got <- tryCatch(jsonlite::read_json(path), error = function(e) NULL, warning = function(w) NULL)
+  unlink(path)
+  got
+}
+
 #' Write the manifest to publish. It describes the database that will be on the release
 #' after this run: this run's when it changed, and otherwise the published one, `prior`,
 #' which this run's file no longer matches byte for byte. An unchanged run keeps the
-#' published manifest, or writes a new one when that is missing or describes another
-#' file, as after a publish that stopped between the two uploads.
-write_manifest <- function(out_dir, prior, changed, complete, failures) {
-  path <- file.path(out_dir, "manifest.json")
+#' published manifest, `published`, or writes a new one when that is missing or describes
+#' another file, as after a publish that stopped between the two uploads.
+write_manifest <- function(out_dir, published, prior, changed, complete, failures) {
   now <- now_utc()
   describe <- function(db) c(list(db_filename = UPDATE_DB), db, list(generated_at = now))
   manifest <- if (changed) {
     describe(describe_db(file.path(out_dir, UPDATE_DB)))
+  } else if (is.list(published) && identical(published$db_sha256, prior$db_sha256)) {
+    published
   } else {
-    published <- tryCatch(jsonlite::read_json(path), error = function(e) NULL, warning = function(w) NULL)
-    if (is.list(published) && identical(published$db_sha256, prior$db_sha256)) published else describe(prior)
+    describe(prior)
   }
   manifest$complete <- complete
   manifest$analyser_failures <- failures
   manifest$changed <- changed
   manifest$last_checked <- now
-  jsonlite::write_json(manifest, path, auto_unbox = TRUE, pretty = TRUE)
+  jsonlite::write_json(manifest, file.path(out_dir, UPDATE_MANIFEST), auto_unbox = TRUE, pretty = TRUE)
   invisible(manifest)
 }
 
+# Someone else's words, kept to one line of a code block in the job summary.
+one_line <- function(text) gsub("`", "'", gsub("[[:space:]]+", " ", text), fixed = TRUE)
+
 # Say in the job summary what is left to do: the releases unread, and those a person has
-# to ask for. An outcome is the analyser's own words, so it is kept to one line of a code
-# block.
+# to ask for.
 write_summary <- function(path, out_dir, remaining) {
   add_to_summary(path, sprintf("Releases left to read: %d", remaining))
-  failures <- jsonlite::fromJSON(file.path(out_dir, "manifest.json"))$analyser_failures
+  failures <- jsonlite::fromJSON(file.path(out_dir, UPDATE_MANIFEST))$analyser_failures
   if (NROW(failures) == 0L) return(invisible(NULL))
-  outcome <- gsub("`", "'", gsub("[[:space:]]+", " ", failures$outcome), fixed = TRUE)
   add_to_summary(path, "",
                  sprintf("The analyser failed on %d. To read one again, run the workflow with it in `reread`.",
                          nrow(failures)),
-                 "", "```", sprintf("R %s: %s", failures$r_version, outcome), "```")
+                 "", "```", sprintf("R %s: %s", failures$r_version, one_line(failures$outcome)), "```")
 }
 
 # Download a file, or leave none: download.file() only warns when fewer bytes came than

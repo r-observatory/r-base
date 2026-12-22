@@ -37,3 +37,19 @@ test_that("the test workflow can only read, and ends", {
   expect_identical(yml[at + 1:2], c("  contents: read", ""))
   expect_match(yml, "^    timeout-minutes: [0-9]+$", all = FALSE)
 })
+
+test_that("a step that fails stops the update job, so nothing is published after a failed build", {
+  yml <- workflow("update.yml")
+  job <- yml[which(yml == "  update:"):(which(yml == "  keepalive:") - 1L)]
+  starts <- grep("^      - ", job)
+  steps <- unname(split(job, findInterval(seq_along(job), starts)))[-1]
+  at <- function(script) which(vapply(steps, function(s) any(grepl(paste0("run: Rscript ", script, " out$"), s)), NA))
+  build <- at("scripts/update.R")
+  publish <- at("scripts/publish.R")
+  expect_identical(c(length(build), length(publish)), c(1L, 1L))
+  expect_identical(at("scripts/prior.R"), build - 1L)
+  expect_identical(publish, build + 1L)
+  # Without an `if:` a step runs only after success, and nothing makes a failure pass.
+  expect_length(grep("^ *(- )?(if|continue-on-error):", unlist(steps), value = TRUE), 0L)
+  expect_length(grep("continue-on-error", yml), 0L)
+})

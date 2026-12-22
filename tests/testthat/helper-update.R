@@ -159,3 +159,36 @@ all_tables <- function(dir) {
     list(columns = names(df), rows = sort(rows, method = "radix"))
   })
 }
+
+# The workflow's three steps against the fake gh, each run only when the one before it
+# succeeded, as Actions does (test-workflows.R checks that nothing there says otherwise).
+# A step that did not run has the status NA. `summary` is the text of the job summary.
+run_steps <- function(io, ..., env = parent.frame()) {
+  out <- file.path(withr::local_tempdir(.local_envir = env), "out")
+  path <- withr::local_tempfile(lines = character(), .local_envir = env)
+  status <- c(prior = NA_integer_, build = NA_integer_, publish = NA_integer_)
+  log <- with_log({
+    status["prior"] <- fetch_prior(out, PUB_REPO, pause = no_pause, summary_path = path)
+    if (status[["prior"]] == 0L) {
+      status["build"] <- exit_status("The daily run stopped", path, function() run_update(io, out, ...))
+    }
+    if (identical(status[["build"]], 0L)) {
+      status["publish"] <- publish_release(out, PUB_REPO, pause = no_pause, summary_path = path)
+    }
+  })$log
+  list(status = status, out = out, log = log, summary = paste(readLines(path), collapse = "\n"))
+}
+RAN     <- c(prior = 0L, build = 0L, publish = 0L)
+STOPPED <- c(prior = 0L, build = 1L, publish = NA)
+
+# What the fake release holds: each file's asset id and hash.
+published_files <- function(gh) {
+  lapply(stats::setNames(nm = sort(gh$names())), function(n) c(gh$id(n), file_sha256(gh$path(n))))
+}
+
+# all_tables() of the published database.
+published_tables <- function(gh) {
+  dir <- withr::local_tempdir()
+  file.copy(gh$path(PUB_DB), file.path(dir, "r-base.db"))
+  all_tables(dir)
+}

@@ -121,7 +121,8 @@ jobs:
         run: Rscript scripts/prior.R out
 
       # REREAD goes through the environment, never into the script's text. update.R stops
-      # on anything in it that is not a listed release.
+      # on anything in it that is not a listed release, and when it cannot read one of them
+      # again. The next step then does not run: it has no `if:`, and must not get one.
       - name: Build r-base.db
         env:
           REREAD: ${{ inputs.reread }}
