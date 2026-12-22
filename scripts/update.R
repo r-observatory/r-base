@@ -1,8 +1,8 @@
 #!/usr/bin/env Rscript
-# scripts/update.R: the daily run. It opens the prior r-base.db in out_dir (the
-# workflow downloads it from the `current` release; the first run has none),
-# brings R Core, the accounts and the commits up to date, reads the releases not
-# yet read, and writes manifest.json beside the database.
+# scripts/update.R: the daily run. It opens the prior r-base.db in out_dir (prior.R
+# fetches it, with its manifest.json, from the `current` release; the first run has
+# none), brings R Core, the accounts and the commits up to date, reads the releases
+# not yet read, and writes the manifest.json to publish.
 # Run: Rscript scripts/update.R out
 #
 # A release is read in three steps that cannot share one transaction (the copied
@@ -197,8 +197,8 @@ change_snapshot <- function(con) {
 #'   replace them: listings(), rhub(), download(file) -> local path, authors_text(),
 #'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
 #'   and optionally accounts() (default account_names()).
-#' @param out_dir where r-base.db is (the prior one, if any) and where it and
-#'   manifest.json are left.
+#' @param out_dir where the published r-base.db and manifest.json are (if any) and
+#'   where this run's are left.
 #' @param budget_releases the most releases to read this run.
 #' @return list(changed, remaining): whether the database differs from the prior
 #'   one, and how many releases are still unread.
@@ -206,6 +206,8 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
   db_path <- file.path(out_dir, UPDATE_DB)
   existed <- file.exists(db_path)
+  # What is published, described before this run opens the file and rewrites it.
+  prior <- if (existed) describe_db(db_path)
   con <- open_or_init_db(db_path)
   on.exit(DBI::dbDisconnect(con), add = TRUE)
   .ensure_dataset_tables(con)
@@ -295,28 +297,41 @@ run_update <- function(io, out_dir, budget_releases = 40L) {
   changed <- !existed || n_read > 0L || !identical(before, change_snapshot(con))
   DBI::dbDisconnect(con)
   on.exit()
-  write_manifest(out_dir, changed = changed, complete = remaining == 0L)
+  write_manifest(out_dir, prior, changed = changed, complete = remaining == 0L)
   list(changed = changed, remaining = as.integer(remaining))
 }
 
-file_sha256 <- function(path) tolower(digest::digest(file = path, algo = "sha256"))
+# A database file's size, hash and rows per table, read without changing it.
+describe_db <- function(db_path) {
+  con <- DBI::dbConnect(RSQLite::SQLite(), db_path, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  names <- DBI::dbGetQuery(con, "SELECT name FROM sqlite_master
+                                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")$name
+  tables <- lapply(stats::setNames(names, names), function(t) {
+    DBI::dbGetQuery(con, sprintf('SELECT COUNT(*) AS n FROM "%s"', t))$n
+  })
+  list(db_bytes = file.size(db_path), db_sha256 = file_sha256(db_path), tables = tables)
+}
 
-write_manifest <- function(out_dir, changed, complete) {
-  db_path <- file.path(out_dir, UPDATE_DB)
-  con <- DBI::dbConnect(RSQLite::SQLite(), db_path)
-  tables <- tryCatch({
-    names <- DBI::dbGetQuery(con, "SELECT name FROM sqlite_master
-                                   WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")$name
-    stats::setNames(lapply(names, function(t) {
-      DBI::dbGetQuery(con, sprintf('SELECT COUNT(*) AS n FROM "%s"', t))$n
-    }), names)
-  }, finally = DBI::dbDisconnect(con))
-  manifest <- list(db_filename = UPDATE_DB, db_bytes = file.size(db_path),
-                   db_sha256 = file_sha256(db_path), tables = tables, complete = complete,
-                   changed = changed,
-                   generated_at = format(Sys.time(), "%Y-%m-%dT%H:%M:%SZ", tz = "UTC"))
-  jsonlite::write_json(manifest, file.path(out_dir, "manifest.json"), auto_unbox = TRUE,
-                       pretty = TRUE)
+#' Write the manifest to publish. It describes the database that will be on the release
+#' after this run: this run's when it changed, and otherwise the published one, `prior`,
+#' which this run's file no longer matches byte for byte. An unchanged run keeps the
+#' published manifest, or writes a new one when that is missing or describes another
+#' file, as after a publish that stopped between the two uploads.
+write_manifest <- function(out_dir, prior, changed, complete) {
+  path <- file.path(out_dir, "manifest.json")
+  now <- now_utc()
+  describe <- function(db) c(list(db_filename = UPDATE_DB), db, list(generated_at = now))
+  manifest <- if (changed) {
+    describe(describe_db(file.path(out_dir, UPDATE_DB)))
+  } else {
+    published <- tryCatch(jsonlite::read_json(path), error = function(e) NULL, warning = function(w) NULL)
+    if (is.list(published) && identical(published$db_sha256, prior$db_sha256)) published else describe(prior)
+  }
+  manifest$complete <- complete
+  manifest$changed <- changed
+  manifest$last_checked <- now
+  jsonlite::write_json(manifest, path, auto_unbox = TRUE, pretty = TRUE)
   invisible(manifest)
 }
 
@@ -339,7 +354,7 @@ real_io <- function() {
 }
 
 if (sys.nframe() == 0L) {
-  for (f in c("config", "releases", "tarball", "people", "commits", "context", "binary")) {
+  for (f in c("config", "helpers", "releases", "tarball", "people", "commits", "context", "binary")) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)

@@ -1,5 +1,6 @@
 library(testthat)
 source("scripts/config.R")
+source("scripts/helpers.R")
 source("scripts/releases.R")
 source("scripts/tarball.R")
 source("scripts/people.R")

@@ -83,3 +83,22 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))
+
+# One day of the workflow, with the directory `release` for the `current` release: fetch
+# what is published, run, and put back the files the run says to publish.
+run_day <- function(io, release, ...) {
+  out <- withr::local_tempdir()
+  file.copy(list.files(release, full.names = TRUE), out)
+  res <- suppressMessages(run_update(io, out, ...))
+  files <- c(if (res$changed) "r-base.db", "manifest.json")
+  file.copy(file.path(out, files), release, overwrite = TRUE)
+  res
+}
+
+read_manifest_of <- function(release) jsonlite::read_json(file.path(release, "manifest.json"))
+
+# Change some fields of a published manifest, as if it had been written then.
+edit_manifest <- function(release, ...) {
+  path <- file.path(release, "manifest.json")
+  jsonlite::write_json(utils::modifyList(jsonlite::read_json(path), list(...)), path, auto_unbox = TRUE)
+}
