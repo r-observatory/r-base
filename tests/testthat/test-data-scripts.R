@@ -72,8 +72,8 @@ test_that("a script whose objects cannot be saved was not run", {
 })
 
 test_that("a script that does not end is stopped, and those after it still run", {
-  got <- run_scripts(list("hangs.R" = "repeat Sys.sleep(1)", "z.R" = "z <- 2"), seconds = 15L)
-  expect_identical(got$why[["hangs.R"]], "it took more than 15 seconds")
+  got <- run_scripts(list("hangs.R" = "repeat Sys.sleep(1)", "z.R" = "z <- 2"), seconds = 30L)
+  expect_identical(got$why[["hangs.R"]], "it took more than 30 seconds")
   expect_identical(got$why[["z.R"]], NA_character_)
   expect_identical(got$made[["z.R"]], list(z = 2))
 })
