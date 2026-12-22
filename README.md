@@ -166,6 +166,48 @@ help topics and of pages with examples are NA, not 0. `loc_docs` still counts it
 A package whose R code the analyser does not see is a failure of the analyser for that release
 (see `analyser_failures`), and never a package with no code.
 
+### Datasets kept as R scripts
+
+R keeps most of its datasets as R scripts, such as `data/iris.R`: 79 of the 91 files in the
+`data/` folder of the package datasets in R 4.6.2. The analyser reads files and can't run R, so
+`scripts/data_scripts.R` runs each script and saves the objects it makes, and the analyser reads
+those like any other dataset.
+
+A script runs the way R's `data()` runs it: in the folder `data/`, with an environment of its own.
+All scripts of a package run in one separate R process, which gets none of the run's environment
+variables but `PATH`, so no token. It uses the C locale, as R does to build its own packages,
+because the locale decides the order of a factor's levels. The package datasets isn't attached, so
+no script can pick up a dataset of today's R. A script has two minutes.
+
+In the tables:
+
+- A script has one row for each object it makes, as `data()` gives. `data/state.R` gives
+  `state.abb`, `state.name` and five more, and there is no dataset `state`.
+- `file` is R's own file and `format` is `script`. `compressed_bytes` is the size of the script.
+- `notes` in `rbase_dataset_versions` says where the values come from: `values from running the
+  script in R 4.6.2`. That is the R that ran the pipeline, not the release that was read.
+- The same values have the same `content_id` in every release.
+
+These stay without values: `content_id` is NULL, and the dataset is still listed.
+
+- A script that can't be run, because its syntax is too old, a function is missing or its time is
+  up. Its row is the analyser's own, with `confidence` `needs_r`. This isn't a failure of the
+  analyser. The log names such scripts in one line per release, with the reason. No release up to
+  4.6.2 has one.
+- An object the analyser has no values for, such as a function.
+- `CO2` in R 2.0.0 to 2.15.1. It isn't a script but an `.rda` file saved as text, which the
+  analyser can't read.
+
+A release that was read before the pipeline ran scripts has no values for these datasets until it
+is read again. This lists those releases, in the form `reread` takes:
+
+```
+sqlite3 r-base.db "SELECT group_concat(version, ' ') FROM (SELECT DISTINCT version
+  FROM rbase_dataset_versions WHERE format = 'script' AND content_id IS NULL)"
+```
+
+One run can read them all. A release with a script that can't be run stays in the list.
+
 ### Other tables
 
 `rbase_description_fields` holds only each package's newest release, and has no rows: no base
