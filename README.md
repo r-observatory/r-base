@@ -40,8 +40,10 @@ dispatch the workflow again, one run at a time.
 
 An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
 `export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
-package before R 1.7) exports all its R functions, and its `n_internal` is 0. The summary's
-exported and internal figures are computed from these flags. `n_exports`, the same in
+package before R 1.7) exports all its R functions, and its `n_internal` is 0. In the
+summary, `n_fns_r_exported`, `n_fns_r_not_exported` and the `loc_per_fn_exported_*`,
+`loc_per_fn_internal_*` and `npars_exported_*` columns are computed from these flags; the rest
+are the analyser's own. `n_exports`, the same in
 `rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
 NAMESPACE.
 
