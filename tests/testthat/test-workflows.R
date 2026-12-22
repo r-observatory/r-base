@@ -53,3 +53,15 @@ test_that("a step that fails stops the update job, so nothing is published after
   expect_length(grep("^ *(- )?(if|continue-on-error):", unlist(steps), value = TRUE), 0L)
   expect_length(grep("continue-on-error", yml), 0L)
 })
+
+test_that("update.R sources every script but the workflow's other two steps", {
+  code <- parse(test_path("..", "..", "scripts", "update.R"), keep.source = FALSE)
+  main <- Filter(function(e) is.call(e) && identical(e[[1L]], quote(`if`)) &&
+                   identical(e[[2L]], quote(sys.nframe() == 0L)), as.list(code))
+  expect_length(main, 1L)
+  # The names in the for() loops at its start, which source scripts/<name>.R.
+  loops <- Filter(function(e) is.call(e) && identical(e[[1L]], quote(`for`)), as.list(main[[1L]][[3L]]))
+  sourced <- unlist(lapply(loops, function(e) if (identical(e[[3L]][[1L]], quote(c))) eval(e[[3L]])))
+  scripts <- sub("[.]R$", "", list.files(test_path("..", "..", "scripts"), pattern = "[.]R$"))
+  expect_setequal(sourced, setdiff(scripts, c("update", "prior", "publish")))
+})
