@@ -9,3 +9,165 @@ R Observatory data merge reads.
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.
+
+## Code tables
+
+Each base package at each R release is read by [rpkg-analyzer](https://github.com/r-observatory/rpkg-analyzer)
+into the tables bioc-code-metrics writes for Bioconductor, named `rbase_*` (`scripts/analyze.R`).
+`rbase_read_state` records when each release was read, by which analyzer build, and "ok"
+or the analyzer's error; it is pipeline state and the data merge does not copy it.
+
+`FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
+reads. It is 0.49, R's first release: a live check with analyzer 0.5.2 read every
+package present in 0.49 (base), 1.0.0 (base, splines), 2.0.0 (12 packages) and 4.6.2 (all
+14), with no failures. Releases before `FIRST_ANALYSED` would get release rows but no
+code rows; none do today. The releases between those four were not each read.
+
+## The daily run
+
+`.github/workflows/update.yml` runs every day at 06:00 UTC (the origin also starts it on time;
+see the guard job), in three steps:
+
+1. `scripts/prior.R` fetches the published `r-base.db` and `manifest.json` from the rolling
+   `current` release.
+2. `scripts/update.R` brings R Core (`rbase_core_members`), the accounts and the commits up to
+   date, then reads the releases that have no `rbase_read_state` row, oldest first, at most 40.
+3. `scripts/publish.R` publishes `manifest.json` on every run, and `r-base.db` when it changed.
+
+Per-release rows (`rbase_releases`, `rbase_package_releases`, `rbase_recommended`) accumulate
+across runs; `rbase_packages` and `rbase_authors` are rebuilt from all stored releases each run,
+so a run that reads only a newer release keeps each package's first release. A tarball is
+downloaded up to three times. A release that cannot be downloaded, or whose tarball is damaged,
+stays unread and the next run tries it again. One named in `reread` stops the run instead (see
+below).
+
+### manifest.json
+
+It always describes the published `r-base.db`, also after a run that changed nothing.
+
+- `db_filename`, `db_bytes`, `db_sha256`, `tables`: the file and its rows per table.
+- `generated_at`: when that database was made. If a run has to write the description again,
+  because the published manifest was missing or described another file, it is that run's time.
+- `last_checked`: when a run last finished. The data merge waits for this date, so it moves every
+  day, also when R has no new commits.
+- `complete`: no listed release is left unread. Until it is true, dispatch the workflow again,
+  one run at a time. It can turn false on a day when no figure changes, when a new R release is
+  listed and its tarball is not there yet.
+- `analyser_failures`: the releases the analyser failed on, each with `r_version` and `outcome`
+  (its error, for the whole release or package by package). They count as read, so `complete`
+  can be true beside them.
+- `changed`: whether the last run changed the database.
+
+### Reading a release again
+
+A release the analyser fails on is recorded in `rbase_read_state` and is not tried again each
+day. The job summary and `analyser_failures` name it. To read it again, after a one-off failure
+or with a new analyser, run the workflow by hand with the versions in `reread`, separated by
+commas or spaces:
+
+```
+gh workflow run update.yml --repo r-observatory/r-base -f reread="4.6.2, 4.5.0"
+```
+
+That run reads them whatever the budget of 40, and replaces everything stored for each one it
+reads.
+
+A re-read succeeds, or the run publishes nothing. When a release in `reread` cannot be
+downloaded, or the analyser fails on one that has code stored, on the whole of it or on one
+package, its stored rows are left alone. The run still tries the rest of the list, then stops.
+The job summary names every release that failed and why. Take those out of `reread` and run the
+workflow again. A release with no code stored has nothing to lose: if the analyser fails on it
+again, the failure is recorded again and the run goes on.
+
+A re-read can work and find no code for a package it had before. If that was the package's
+newest release, the release before it is read again too, to put back the rows kept only for the
+newest one (`rbase_datasets`, `rbase_description_fields`). If that one fails, the run stops as
+above, and the summary says which release in `reread` led to it.
+
+Check that the re-read ran. Only one run can wait while another is in progress, and GitHub
+cancels the waiting one when a newer one is queued, so a waiting re-read can be dropped.
+`gh run list --repo r-observatory/r-base --workflow update.yml` then shows it as `cancelled`;
+start it again.
+
+The order in which releases are read, failures on the way and later repairs make no difference
+to the tables. Only `read_at` and the numbers in `content_id` depend on them.
+
+### When a run stops
+
+A stopped run is red and publishes nothing, and the job summary says why. The published files
+stay as they were, and the next run starts from them. Besides a source that cannot be read, it
+stops when:
+
+- GitHub does not say whether the `current` release exists, after four tries. Only HTTP 404
+  means there is none and starts the history; so does a release without `r-base.db`.
+- The published database or manifest cannot be downloaded whole.
+- The list of R's releases is short: a CRAN folder lists no R tarball, r-hub's list is empty, or
+  a release already stored is missing. The message names it. The folders read are `R-0` to `R-4`
+  and any later major version r-hub lists.
+- `reread` names something that is not a listed release.
+- A release could not be read again (see above).
+- The new database has fewer releases than the published manifest counts. To start the history
+  over on purpose, delete both files from the release first.
+
+A publish can also stop half way. Between the two files, the next run repairs the manifest.
+Between deleting an old file and renaming the new one, the summary gives the `gh` command that
+finishes it. Every later run stops with the same command until that is done; don't delete the
+files then, because the full database is on the release under a temporary name.
+
+### Exports
+
+An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
+`export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
+package before R 1.7) exports all its R functions, and its `n_internal` is 0. In the
+summary, `n_fns_r_exported`, `n_fns_r_not_exported` and the `loc_per_fn_exported_*`,
+`loc_per_fn_internal_*` and `npars_exported_*` columns are computed from these flags; the rest
+are the analyser's own. `n_exports`, the same in
+`rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
+NAMESPACE.
+
+Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
+package's previous analysed one:
+
+- added: functions the release exports, whose names the previous one did not offer;
+- removed: functions the previous one exported, whose names the release does not offer.
+
+What a package offers is more than its exported functions, so a function that is now a
+primitive (`max`) or an alias (`prop.table`), or that the package now exports again from another
+package, is neither added nor removed:
+
+- With a NAMESPACE, it offers every name in `export()`, its own or another package's, and the
+  names an `exportPattern()` matches among those its R code assigns.
+- Without one, it offers every name its R code assigns at the top level, functions or not. Base
+  also offers R's primitives, read from the table in `src/main/names.c`. Names for one platform
+  count, as in the list of functions.
+
+The lists hold functions written in R code. A new primitive, such as `seq_len` in R 2.4.0, isn't
+listed as added, and a name that was already a primitive or an alias isn't listed when it goes.
+
+A function that moves to another package, and that the first no longer exports, is removed from the first: `plot` left base for
+graphics in R 1.9 and is in base again since R 4.0.
+
+`[]` means compared, and none. Both are NA for the first release, when one of the two has a
+NAMESPACE and the other does not, and when a release between the two is unread or the analyser
+failed on the package there. Once that release is read, both comparisons are filled in.
+
+`rbase_offered` keeps the names each package offers in each release, as one JSON array. It is
+pipeline state, like `rbase_read_state`.
+
+### The oldest releases
+
+R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name the files of base's R code without an extension
+(`R/abline`; `funs/abline` in 0.49), so the analyser would not see them. They get one in the
+copy it reads. `rbase_functions.file` has the name R gave the file.
+
+The help of 0.49 is not Rd but an older format, which the analyser cannot read. Its counts of
+help topics and of pages with examples are NA, not 0. `loc_docs` still counts its lines.
+
+A package whose R code the analyser does not see is a failure of the analyser for that release
+(see `analyser_failures`), and never a package with no code.
+
+### Other tables
+
+`rbase_description_fields` holds only each package's newest release, and has no rows: no base
+package sets any of the fields it keeps. `rbase_attached` (pipeline state, like
+`rbase_read_state`) keeps the packages each release attaches, to rebuild `rbase_packages`.

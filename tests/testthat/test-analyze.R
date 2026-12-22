@@ -1,0 +1,289 @@
+test_that("a base package is analysed with R's version as its own", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "stats", r_code = list(stats = "lm2 <- function(x) x + 1"))
+  got <- analyze_release(tb, "4.6.2")
+  expect_identical(got$summary$package, "stats")
+  expect_identical(got$summary$version, "4.6.2")
+  expect_true("lm2" %in% got$functions$name)
+})
+
+test_that("base's own folder holds the interpreter's code", {
+  src <- withr::local_tempdir()
+  dir.create(file.path(src, "src/library/base/R"), recursive = TRUE)
+  dir.create(file.path(src, "src/main"), recursive = TRUE)
+  writeLines(c("Package: base", "Version: @VERSION@"), file.path(src, "src/library/base/DESCRIPTION.in"))
+  writeLines("int f(void) { return 1; }", file.path(src, "src/main/eval.c"))
+  d <- package_dir(src, "base", "4.6.2")
+  expect_true(file.exists(file.path(d, "src/main/eval.c")))
+  expect_identical(unname(read.dcf(file.path(d, "DESCRIPTION"))[1, "Version"]), "4.6.2")
+})
+
+test_that("a release gets one summary row per package it holds, and an ok read state", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("stats", "utils"),
+                       r_code = list(stats = "a <- function(x) x", utils = "b <- function() 1"))
+  got <- analyze_release(tb, "4.6.2", released = "2026-06-01")
+  expect_setequal(got$summary$package, c("stats", "utils"))
+  expect_identical(unique(got$summary$released), "2026-06-01")
+  expect_identical(got$read_state$r_version, "4.6.2")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(nrow(got$churn), 0L)
+  expect_true(all(c("package", "version", "field", "value", "value_truncated") %in%
+                    names(got$description_fields)))
+})
+
+test_that("a package the analyzer cannot read is named in the read state and has no rows", {
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "stats",
+                       r_code = list(stats = "a <- function(x) x"))
+  # A PATH without the analyzer, but with the tools tar needs to read a .tar.gz.
+  tools_dir <- withr::local_tempdir()
+  for (tool in c("tar", "gzip")) file.symlink(Sys.which(tool), file.path(tools_dir, tool))
+  withr::local_envvar(RPKG_ANALYZER_BIN = "/nonexistent/rpkg-analyzer", PATH = tools_dir)
+  got <- analyze_release(tb, "4.6.2")
+  expect_identical(nrow(got$summary), 0L)
+  expect_match(got$read_state$outcome, "^stats: .*was not found")
+})
+
+test_that("a package with no DESCRIPTION still gets a version", {
+  src <- withr::local_tempdir()
+  dir.create(file.path(src, "src/library/base/R"), recursive = TRUE)
+  d <- package_dir(src, "base", "0.49")
+  expect_identical(unname(read.dcf(file.path(d, "DESCRIPTION"))[1, c("Package", "Version")]),
+                   c("base", "0.49"))
+})
+
+test_that("the read state is written once per release and replaced on a rewrite", {
+  con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
+  withr::defer(DBI::dbDisconnect(con))
+  state <- data.frame(r_version = "4.6.2", read_at = "2026-12-17T00:00:00Z",
+                      analyzer_version = "0.5.2", outcome = "ok", stringsAsFactors = FALSE)
+  write_read_state(con, state)
+  state$outcome <- "stats: rpkg-analyzer exited 1"
+  write_read_state(con, state)
+  got <- DBI::dbGetQuery(con, "SELECT * FROM rbase_read_state")
+  expect_identical(nrow(got), 1L)
+  expect_identical(got$outcome, "stats: rpkg-analyzer exited 1")
+})
+
+test_that("a release's tables write to the store, with an empty release notes table", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", "stats",
+                       r_code = list(stats = "a <- function(x) x"))
+  got <- analyze_release(tb, "4.6.2")
+  con <- open_or_init_db(withr::local_tempfile(fileext = ".db"))
+  withr::defer(DBI::dbDisconnect(con))
+  upsert_versions(con, got$summary, got$churn, got$api, got$functions, got$edges,
+                  keys = got$summary[, c("package", "version")], latest_pkgs = "stats",
+                  description_df = got$description_fields,
+                  analyzer_version = got$summary$analyzer_version)
+  count <- function(t) DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) n FROM %s", t))$n
+  expect_identical(count("rbase_code_summary"), 1L)
+  expect_gt(count("rbase_functions"), 0L)
+  expect_identical(count("rbase_api_history"), 1L)
+  expect_identical(count("rbase_release_notes"), 0L)
+})
+
+test_that("n_exports is unknown without a NAMESPACE and counted with one", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("stats", "utils"),
+                       r_code = list(stats = "a <- function(x) x", utils = "b <- function() 1; c2 <- function() 2"))
+  # A NAMESPACE that exports two names, added to utils.
+  stage <- withr::local_tempdir()
+  utils::untar(tb, exdir = stage)
+  writeLines(c("export(b)", "export(c2)"), file.path(stage, "R-4.6.2/src/library/utils/NAMESPACE"))
+  out <- file.path(withr::local_tempdir(), "R-4.6.2.tar.gz")
+  withr::with_dir(stage, utils::tar(out, "R-4.6.2", compression = "gzip", tar = "internal"))
+  got <- analyze_release(out, "4.6.2")
+  n <- stats::setNames(got$api$n_exports, got$api$package)
+  expect_type(got$api$n_exports, "integer")
+  expect_identical(n[["stats"]], NA_integer_)
+  expect_identical(n[["utils"]], 2L)
+})
+
+test_that("a file that is not a tarball stops with a message naming it", {
+  bad <- file.path(withr::local_tempdir(), "R-4.6.2.tar.gz")
+  writeLines("this is not a tarball", bad)
+  expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "R-4.6.2.tar.gz")
+  expect_error(suppressWarnings(analyze_release(bad, "4.6.2")), "could not read")
+})
+
+# A release tarball holding these files, named by their path in it.
+tarball_of <- function(version, files, env = parent.frame()) {
+  stage <- withr::local_tempdir()
+  for (f in names(files)) {
+    path <- file.path(stage, paste0("R-", version), f)
+    dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+    writeLines(files[[f]], path)
+  }
+  out <- file.path(withr::local_tempdir(.local_envir = env), paste0("R-", version, ".tar.gz"))
+  withr::with_dir(stage, utils::tar(out, paste0("R-", version), compression = "gzip", tar = "internal"))
+  out
+}
+TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")
+RD <- c("\\name{abline}", "\\alias{abline}", "\\title{Lines}", "\\examples{", "abline()", "}")
+offered_of <- function(got, package) jsonlite::fromJSON(got$offered$names[got$offered$package == package])
+
+test_that("a release says what each package offers", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("4.6.2", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/R/a.R" = c("a <- function() 1", "b <- a", "T <- TRUE"),
+    "src/library/utils/R/u.R" = c("u <- function() 1", "h <- 2"), "src/library/utils/NAMESPACE" = "export(u)")), "4.6.2")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_setequal(offered_of(got, "base"), c("T", "a", "b", "max"))
+  expect_identical(offered_of(got, "utils"), "u")
+})
+
+test_that("R code in files with no extension is read, and stored under the names R gave them", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  # 0.60.0 and the 0.61s, whose help is Rd.
+  got <- analyze_release(tarball_of("0.60.0", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/R/abline" = c("abline <-", "function(a) {", "  a", "}"),
+    "src/library/base/R/lower.tri" = "lower.tri <- function(x) x", "src/library/base/man/abline.Rd" = RD)), "0.60.0")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$name, c("abline", "lower.tri"))
+  expect_identical(got$functions$file, c("R/abline", "R/lower.tri"))
+  expect_identical(got$summary$loc_r, 5L)
+  expect_identical(got$summary$n_help_topics, 1L)
+})
+
+test_that("0.49's funs/ is read as R code, and its help, which is no Rd, is unknown", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("0.49", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/funs/abline" = "abline <- function(a) a",
+    "src/library/base/man/abline" = c("TITLE(abline @@ Lines)", "ALIAS(abline)", "EXAMPLES(", "abline()", ")"))), "0.49")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$file, "funs/abline")
+  expect_identical(got$summary$loc_r, 1L)
+  expect_identical(got$summary$files_r, 1L)
+  expect_identical(offered_of(got, "base"), c("abline", "max"))
+  for (col in HELP_COLS) expect_true(is.na(got$summary[[col]]), label = col)
+})
+
+test_that("other files beside R code keep their names, and a package without help has none", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("1.5.1", list(
+    "src/library/methods/R/a.R" = "a <- function() 1", "src/library/methods/R/Makefile.win" = "all: x")), "1.5.1")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$file, "R/a.R")
+  expect_identical(got$summary$n_help_topics, 0L)
+})
+
+test_that("a package whose R code the analyser did not see has failed, and is no zero", {
+  outcome <- function(code, summary) {
+    stub <- file.path(withr::local_tempdir(), "stub.sh")
+    writeLines(c("#!/bin/sh", sprintf("echo '{\"rec\":\"summary\",%s}'", summary)), stub)
+    Sys.chmod(stub, "0755")
+    withr::local_envvar(RPKG_ANALYZER_BIN = stub)
+    got <- analyze_release(tarball_of("4.6.2", list("src/library/stats/R/a.R" = code)), "4.6.2")
+    list(outcome = got$read_state$outcome, rows = nrow(got$summary))
+  }
+  expect_identical(outcome("x <- 1", '"loc_r":0'),
+                   list(outcome = "stats: rpkg-analyzer counted no lines in its R code", rows = 0L))
+  expect_identical(outcome("a <- function() 1", '"loc_r":1'),
+                   list(outcome = "stats: rpkg-analyzer found no function in its R code", rows = 0L))
+  expect_identical(outcome("x <- 1", '"loc_r":1')$outcome, "ok")
+  expect_identical(outcome("", '"loc_r":0')$outcome, "ok")
+  expect_match(outcome("a <- function( {", '"loc_r":1')$outcome, "^stats: could not read R/a.R: ")
+})
+
+# What rpkg-analyzer returns for a package: R functions flagged only by export(),
+# compiled ones unflagged, and the summary columns split on that flag.
+fake_metrics <- function(names, exported = character(), loc = seq_along(names),
+                         n_params = seq_along(names) - 1L, compiled = character()) {
+  n <- length(names)
+  m <- length(compiled)
+  fns <- data.frame(lang = c(rep("r", n), rep("c", m)), name = c(names, compiled),
+                    exported = c(names %in% exported, rep(NA, m)), file = rep("R/code.R", n + m),
+                    line = rep(1L, n + m), loc = c(as.integer(loc), rep(7L, m)),
+                    n_params = c(as.integer(n_params), rep(NA_integer_, m)),
+                    cyclocomp = c(rep(1L, n), rep(NA_integer_, m)), stringsAsFactors = FALSE)
+  structure(list(analyzer_version = "0.5.2", n_fns_r = n, n_fns_r_exported = sum(names %in% exported),
+                 n_fns_r_not_exported = sum(!names %in% exported), n_internal = n,
+                 n_exports = NA),
+            functions = fns)
+}
+
+# .package_rows() for a package whose folder has the given NAMESPACE, or none.
+rows_for <- function(metrics, namespace = NULL) {
+  dir <- withr::local_tempdir()
+  if (!is.null(namespace)) writeLines(namespace, file.path(dir, "NAMESPACE"))
+  .package_rows(metrics, "p", "4.6.2", NA_character_, dir)
+}
+
+exported_names <- function(rows) rows$functions$name[rows$functions$exported %in% TRUE]
+
+test_that("a package with no NAMESPACE exports every R function, and compiled ones stay NA", {
+  got <- rows_for(fake_metrics(c("a", ".b", "c"), compiled = "do_a"))
+  expect_identical(got$functions$exported, c(TRUE, TRUE, TRUE, NA))
+  expect_identical(got$summary$n_fns_r_exported, 3L)
+  expect_identical(got$summary$n_fns_r_not_exported, 0L)
+  expect_identical(got$summary$n_internal, 0L)
+  expect_identical(got$api$n_exports, NA_integer_)
+  expect_identical(got$summary$n_exports, NA_integer_)
+})
+
+test_that("exportPattern() exports the names it matches, together with export()", {
+  got <- rows_for(fake_metrics(c("tkadd", "tkpack", "atk", "show", "hidden"), exported = "show",
+                               compiled = "tk_c"),
+                  c('export(show, "not_a_function")', 'exportPattern("^tk")'))
+  expect_identical(exported_names(got), c("tkadd", "tkpack", "show"))
+  expect_identical(got$functions$exported[got$functions$lang == "c"], NA)
+  # show, not_a_function and the two matches, in both tables that count them.
+  expect_identical(got$api$n_exports, 4L)
+  expect_identical(got$summary$n_exports, 4L)
+})
+
+test_that("a pattern is the string R reads, and a name exported twice counts once", {
+  got <- rows_for(fake_metrics(c(".__C__a", ".__T__b", "x__C__")),
+                  c('exportPattern("^\\\\.__C__", "^\\\\.__T__")', "export(e)", "export(e)"))
+  expect_identical(exported_names(got), c(".__C__a", ".__T__b"))
+  expect_identical(got$api$n_exports, 3L)
+})
+
+test_that("a pattern R cannot compile is passed over", {
+  got <- expect_silent(rows_for(fake_metrics(c("a", "tkb")),
+                                c('exportPattern("(")', 'exportPattern("^tk")')))
+  expect_identical(exported_names(got), "tkb")
+  expect_identical(got$api$n_exports, 1L)
+})
+
+test_that("the summary's exported and internal figures match the function rows", {
+  got <- rows_for(fake_metrics(c("a", "tk1", "tk2", "b", "c"), loc = c(1, 2, 3, 10, 40),
+                               n_params = c(0, 1, 4, 2, 2)),
+                  'exportPattern("^tk")')
+  s <- got$summary
+  expect_identical(s$n_fns_r_exported, 2L)
+  expect_identical(s$n_fns_r_not_exported, 3L)
+  expect_identical(s$loc_per_fn_exported_mean, 2.5)
+  expect_identical(s$loc_per_fn_exported_median, 2.5)
+  expect_identical(s$loc_per_fn_internal_mean, 17)
+  expect_identical(s$loc_per_fn_internal_median, 10)
+  expect_identical(s$npars_exported_mean, 2.5)
+  expect_identical(s$npars_exported_median, 2.5)
+
+  none <- rows_for(fake_metrics("a"), character())$summary
+  expect_identical(none$loc_per_fn_exported_mean, NA_real_)
+  expect_identical(none$npars_exported_median, NA_real_)
+  all <- rows_for(fake_metrics("a"))$summary
+  expect_identical(all$loc_per_fn_internal_mean, NA_real_)
+  expect_identical(all$loc_per_fn_internal_median, NA_real_)
+})
+
+test_that("where the flags do not change, the figures are the analyser's own", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  dir <- withr::local_tempdir()
+  dir.create(file.path(dir, "R"))
+  writeLines(c("Package: p", "Version: 1.0"), file.path(dir, "DESCRIPTION"))
+  writeLines("export(a, b)", file.path(dir, "NAMESPACE"))
+  writeLines(c("a <- function(x) x", "b <- function(x, y) {", "  x + y", "}",
+               "d <- function() {", "  1", "  2", "}", "e <- function(z) z"),
+             file.path(dir, "R", "code.R"))
+  metrics <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND)
+  got <- .package_rows(metrics, "p", "1.0", NA_character_, dir)
+  expect_identical(exported_names(got), c("a", "b"))
+  for (col in EXPORT_SPLIT_COLS) {
+    expect_equal(got$summary[[col]], metrics[[col]], info = col)
+  }
+  expect_identical(got$api$n_exports, as.integer(metrics$n_exports))
+  expect_identical(got$summary$n_exports, got$api$n_exports)
+})

@@ -1,0 +1,574 @@
+#!/usr/bin/env Rscript
+# scripts/update.R: the daily run. It opens the prior r-base.db in out_dir (prior.R
+# fetches it, with its manifest.json, from the `current` release; the first run has
+# none), brings R Core, the accounts and the commits up to date, reads the releases
+# not yet read, and writes the manifest.json to publish.
+# Run: Rscript scripts/update.R out
+#
+# A release is read in three steps that cannot share one transaction (the copied
+# writers open their own): its code rows, then its release rows, and last its read
+# state. A run that dies in between reads the release again, and each step
+# replaces what the one before it wrote.
+
+UPDATE_DB <- "r-base.db"
+UPDATE_MANIFEST <- "manifest.json"
+
+# The tables this script owns. The copied writers create the code, dataset and
+# text tables. Two are pipeline state, like rbase_read_state: rbase_attached, the
+# packages each release attaches at start-up, kept so rbase_packages can be rebuilt
+# from the stored releases; and rbase_offered, the names a package offers in a
+# release as a JSON array, which compare_exports() reads.
+ensure_update_tables <- function(con) {
+  for (sql in c(
+    'CREATE TABLE IF NOT EXISTS rbase_releases (r_version TEXT NOT NULL PRIMARY KEY,
+       released TEXT, seq INTEGER, tarball TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_package_releases (package TEXT NOT NULL,
+       r_version TEXT NOT NULL, title TEXT, description TEXT, license TEXT, depends TEXT,
+       imports TEXT, suggests TEXT, enhances TEXT, needs_compilation TEXT, author TEXT,
+       maintainer TEXT, PRIMARY KEY (package, r_version))',
+    'CREATE TABLE IF NOT EXISTS rbase_recommended (r_version TEXT NOT NULL,
+       package TEXT NOT NULL, version TEXT, bundle TEXT, PRIMARY KEY (r_version, package))',
+    'CREATE TABLE IF NOT EXISTS rbase_attached (r_version TEXT NOT NULL,
+       package TEXT NOT NULL, PRIMARY KEY (r_version, package))',
+    'CREATE TABLE IF NOT EXISTS rbase_offered (package TEXT NOT NULL,
+       version TEXT NOT NULL, names TEXT NOT NULL, PRIMARY KEY (package, version))',
+    'CREATE TABLE IF NOT EXISTS rbase_packages (name TEXT NOT NULL PRIMARY KEY, title TEXT,
+       description TEXT, license TEXT, first_r_version TEXT, first_released TEXT,
+       attached INTEGER, current_r_version TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_authors (package TEXT NOT NULL, given TEXT, family TEXT,
+       role TEXT, comment TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_core_members (name TEXT NOT NULL, given TEXT, family TEXT,
+       status TEXT, "left" TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_accounts (account TEXT NOT NULL PRIMARY KEY, name TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_commits (revision INTEGER NOT NULL PRIMARY KEY,
+       sha TEXT, committed_at TEXT, account TEXT, subject TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_commit_packages (revision INTEGER NOT NULL,
+       package TEXT NOT NULL, PRIMARY KEY (revision, package))')) {
+    DBI::dbExecute(con, sql)
+  }
+  invisible(NULL)
+}
+
+# Replace the whole table.
+replace_table <- function(con, table, df) {
+  DBI::dbExecute(con, sprintf('DELETE FROM "%s"', table))
+  if (!is.null(df) && nrow(df) > 0L) DBI::dbAppendTable(con, table, df)
+  invisible(NULL)
+}
+
+# Replace the rows of the releases in `versions`.
+replace_releases <- function(con, table, df, versions) {
+  DBI::dbExecute(con, sprintf('DELETE FROM "%s" WHERE r_version = ?', table),
+                 params = list(as.character(versions)))
+  if (!is.null(df) && nrow(df) > 0L) DBI::dbAppendTable(con, table, df)
+  invisible(NULL)
+}
+
+# Insert or replace commits by revision, and replace each one's packages.
+upsert_commits <- function(con, commits, touched) {
+  if (nrow(commits) == 0L) return(invisible(NULL))
+  DBI::dbWithTransaction(con, {
+    DBI::dbExecute(con, "INSERT OR REPLACE INTO rbase_commits
+                         (revision, sha, committed_at, account, subject) VALUES (?, ?, ?, ?, ?)",
+                   params = unname(as.list(commits[, c("revision", "sha", "committed_at",
+                                                       "account", "subject")])))
+    DBI::dbExecute(con, "DELETE FROM rbase_commit_packages WHERE revision = ?",
+                   params = list(commits$revision))
+    if (nrow(touched) > 0L) {
+      DBI::dbExecute(con, "INSERT OR IGNORE INTO rbase_commit_packages (revision, package)
+                           VALUES (?, ?)",
+                     params = unname(as.list(touched[, c("revision", "package")])))
+    }
+  })
+  invisible(NULL)
+}
+
+# The commits run's start: a week before the newest stored one, or NULL for all history.
+commits_since <- function(con) {
+  newest <- DBI::dbGetQuery(con, "SELECT MAX(committed_at) AS m FROM rbase_commits")$m
+  if (is.na(newest)) return(NULL)
+  as.Date(substr(newest, 1, 10)) - 7
+}
+
+json_array <- function(x) as.character(jsonlite::toJSON(sort(unique(as.character(x))), auto_unbox = FALSE))
+
+# The newest of some R versions by number.
+newest_version <- function(v) v[which.max(numeric_version(v))]
+
+# The releases each package has code for: data.frame(package, version).
+stored_code <- function(con) {
+  if (!"rbase_code_summary" %in% DBI::dbListTables(con)) {
+    return(data.frame(package = character(), version = character()))
+  }
+  DBI::dbGetQuery(con, "SELECT package, version FROM rbase_code_summary")
+}
+
+# Each package's newest release with code, named by package.
+newest_code <- function(con) {
+  code <- stored_code(con)
+  vapply(split(code$version, code$package), newest_version, character(1))
+}
+
+# Remove what an earlier read of a release wrote to the code tables, once a new read of it
+# has worked: a package it no longer has code for would keep its old rows. The latest-only
+# rows go when they are this release's. A release never read has none, and is left at the
+# first line.
+clear_code_rows <- function(con, version) {
+  if (!version %in% stored_code(con)$version) return(invisible(NULL))
+  keys <- data.frame(package = BASE_PACKAGES, version = version)
+  DBI::dbWithTransaction(con, {
+    for (t in c("rbase_code_summary", "rbase_functions", "rbase_call_edges", "rbase_code_churn",
+                "rbase_api_history", "rbase_offered", "rbase_dataset_versions")) {
+      .delete_by_version(con, t, keys)
+    }
+    for (t in c(DESCRIPTION_FIELDS_TABLE, RELEASE_NOTES_TABLE)) .delete_by_version(con, t, keys)
+    DBI::dbExecute(con, "DELETE FROM rbase_datasets WHERE current_version = ?", params = list(version))
+    .gc_dataset_contents(con)
+  })
+  invisible(NULL)
+}
+
+# One release's code rows, with which packages it is the newest release of. The exports
+# added and removed are filled in later, by compare_exports().
+write_code_rows <- function(con, a, version) {
+  s <- a$summary
+  if (nrow(s) == 0L) return(invisible(NULL))
+  stored <- stored_code(con)
+  packages <- unique(s$package)
+
+  # The newest release each package has code for, this one included. The code of an
+  # older release read later never replaces a newer release's latest-only rows.
+  newest <- vapply(packages, function(p) {
+    newest_version(c(stored$version[stored$package == p], version))
+  }, character(1))
+  latest <- packages[newest == version]
+
+  keys <- unique(s[, c("package", "version")])
+  upsert_versions(con, s, a$churn, a$api, a$functions, a$edges, keys, latest_pkgs = latest,
+                  description_df = a$description_fields,
+                  analyzer_version = if ("analyzer_version" %in% names(s)) s$analyzer_version[1] else NA_character_)
+  DBI::dbAppendTable(con, "rbase_offered", a$offered)
+  # Datasets come marked current for the release read. Only the newest analysed
+  # release of a package stays so; the writer clears the others' links and writes
+  # identity rows from whatever is marked current.
+  ds <- a$datasets
+  ds$is_current <- as.integer(ds$package %in% latest)
+  upsert_dataset_versions(con, ds, row_keys = keys,
+                          newest = stats::setNames(newest, packages), latest_pkgs = latest)
+  invisible(NULL)
+}
+
+#' Work out the exports added and removed again, for the releases in `around` and for the
+#' next newer release of each package after each of them. Everything comes from what is
+#' stored, so the order releases are read in makes no difference.
+#'
+#' A release is compared with the package's previous one that has code. Added are the
+#' functions it exports whose names the previous one did not offer, and removed those the
+#' previous one exported whose names it does not offer. A function that becomes a
+#' primitive or an alias, or that is exported again from another package, leaves the list
+#' of functions and is still offered, so it is neither.
+#'
+#' Both arrays stay NULL when there is no release to compare with, when one of the two has
+#' a NAMESPACE (n_exports known) and the other does not (the helpers it hides would read as
+#' removed functions), and when a release between the two could name another one: it is
+#' unread, or it shipped the package and the analyser failed on it.
+#'
+#' @param listed every release, oldest first.
+#' @return how many rows changed.
+compare_exports <- function(con, listed, around) {
+  if (length(around) == 0L) return(0L)
+  api <- DBI::dbGetQuery(con, "SELECT package, version, n_exports, exports_added, exports_removed
+                               FROM rbase_api_history")
+  shipped <- DBI::dbGetQuery(con, "SELECT package, r_version FROM rbase_package_releases")
+  read <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_read_state")$r_version
+  exported <- function(package, version) {
+    DBI::dbGetQuery(con, "SELECT name FROM rbase_functions
+                          WHERE package = ? AND version = ? AND exported = 1",
+                    params = list(package, version))$name
+  }
+  offered <- function(package, version) {
+    names <- DBI::dbGetQuery(con, "SELECT names FROM rbase_offered WHERE package = ? AND version = ?",
+                             params = list(package, version))$names
+    if (length(names)) as.character(jsonlite::fromJSON(names))
+  }
+  # Releases are handled by their place in `listed`.
+  at <- function(versions) match(versions, listed)
+  around <- at(around)
+  changed <- 0L
+  for (p in unique(api$package)) {
+    rows <- api[api$package == p, , drop = FALSE]
+    code <- at(rows$version)
+    gaps <- setdiff(at(c(setdiff(listed, read), shipped$r_version[shipped$package == p])), code)
+    newer <- vapply(around, function(r) min(code[code > r], Inf), numeric(1))
+    for (i in which(code %in% c(around, newer))) {
+      added <- removed <- NA_character_
+      prev <- max(code[code < code[i]], -Inf)
+      j <- match(prev, code)
+      if (is.finite(prev) && !any(gaps > prev & gaps < code[i]) &&
+            is.na(rows$n_exports[i]) == is.na(rows$n_exports[j])) {
+        now <- offered(p, rows$version[i])
+        was <- offered(p, rows$version[j])
+        if (!is.null(now) && !is.null(was)) {
+          added <- json_array(setdiff(intersect(exported(p, rows$version[i]), now), was))
+          removed <- json_array(setdiff(intersect(exported(p, rows$version[j]), was), now))
+        }
+      }
+      if (identical(c(added, removed), c(rows$exports_added[i], rows$exports_removed[i]))) next
+      DBI::dbExecute(con, "UPDATE rbase_api_history SET exports_added = ?, exports_removed = ?
+                           WHERE package = ? AND version = ?",
+                     params = list(added, removed, p, rows$version[i]))
+      changed <- changed + 1L
+    }
+  }
+  changed
+}
+
+# The releases whose outcome is a failure of the analyser, whole or for some packages,
+# oldest first. "not analysed: before X" is a choice, not a failure.
+analyser_failures <- function(con) {
+  f <- DBI::dbGetQuery(con, "SELECT r_version, outcome FROM rbase_read_state
+                             WHERE outcome <> 'ok' AND outcome NOT LIKE 'not analysed:%'")
+  f <- f[order(numeric_version(f$r_version)), , drop = FALSE]
+  rownames(f) <- NULL
+  f
+}
+
+# The versions in a workflow input, separated by commas or spaces.
+split_versions <- function(text) {
+  v <- strsplit(text, "[,[:space:]]+")[[1]]
+  v[nzchar(v)]
+}
+
+# Everything that is rebuilt from the stored releases.
+rebuild_from_releases <- function(con) {
+  rels <- DBI::dbGetQuery(con, "SELECT r_version, released, seq, tarball FROM rbase_releases ORDER BY seq")
+  pr <- DBI::dbGetQuery(con, "SELECT * FROM rbase_package_releases")
+  rec <- DBI::dbGetQuery(con, "SELECT * FROM rbase_recommended ORDER BY r_version, package")
+  att <- DBI::dbGetQuery(con, "SELECT * FROM rbase_attached ORDER BY r_version, package")
+  if (nrow(rels) == 0L) return(invisible(NULL))
+  reads <- lapply(rels$r_version, function(v) {
+    r <- rec[rec$r_version == v, , drop = FALSE]
+    list(packages = pr[pr$r_version == v, PACKAGE_COLUMNS, drop = FALSE],
+         recommended = r[, c("r_version", "package", "version"), drop = FALSE],
+         attached = att$package[att$r_version == v],
+         bundled = r$package[!is.na(r$bundle)])
+  })
+  t <- tarball_tables(reads, rels)
+  DBI::dbWithTransaction(con, {
+    replace_table(con, "rbase_packages", t$rbase_packages)
+    replace_table(con, "rbase_authors", if (nrow(pr)) package_authors(pr))
+  })
+  invisible(NULL)
+}
+
+# What decides whether the database is worth publishing: the tables rewritten
+# every run, and how many commits there are. Read state is left out; it changes
+# only when a release is read, and that counts on its own.
+change_snapshot <- function(con) {
+  read <- function(t) DBI::dbGetQuery(con, sprintf("SELECT * FROM %s ORDER BY rowid", t))
+  c(lapply(c("rbase_releases", "rbase_package_releases", "rbase_recommended", "rbase_packages",
+             "rbase_authors", "rbase_core_members", "rbase_accounts"), read),
+    lapply(c("rbase_commits", "rbase_commit_packages"), function(t) {
+      DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", t))$n
+    }))
+}
+
+# Stop when today's list is short: it holds no release, or lacks one that is stored.
+# `seq`, the current release and `complete` all come from the list, so a short one would
+# be published as a shorter history.
+check_release_list <- function(con, releases) {
+  if (nrow(releases) == 0L) stop("no release is in both CRAN's folders and r-hub's list")
+  stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases
+                                  UNION SELECT r_version FROM rbase_read_state")$r_version
+  gone <- setdiff(stored, releases$r_version)
+  if (length(gone)) {
+    stop("stored already, and missing from today's list of CRAN's folders and r-hub: R ",
+         paste(gone[order(numeric_version(gone))], collapse = ", "))
+  }
+  invisible(NULL)
+}
+
+#' One daily run.
+#'
+#' @param io list of functions the run reads the outside world through, so tests can
+#'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
+#'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
+#'   and optionally accounts() (default account_names()) and pause(n), the wait after a
+#'   download's n-th failure.
+#' @param out_dir where the published r-base.db and manifest.json are (if any) and
+#'   where this run's are left.
+#' @param budget_releases the most releases to read this run.
+#' @param reread releases to read again in this run, whatever the budget. A name that is
+#'   not in the list of releases stops the run at once; one that cannot be read again stops
+#'   it after the last release, with no manifest and so nothing to publish.
+#' @return list(changed, remaining): whether the database differs from the prior
+#'   one, and how many releases are still unread.
+run_update <- function(io, out_dir, budget_releases = 40L, reread = character()) {
+  dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
+  db_path <- file.path(out_dir, UPDATE_DB)
+  existed <- file.exists(db_path)
+  # What is published, described before this run opens the file and rewrites it. Its
+  # manifest is taken out of out_dir until this run writes one: scripts/publish.R needs a
+  # manifest, so what a stopped run leaves behind cannot be published.
+  prior <- if (existed) describe_db(db_path)
+  published <- take_manifest(out_dir)
+  con <- open_or_init_db(db_path)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  .ensure_dataset_tables(con)
+  ensure_update_tables(con)
+  before <- change_snapshot(con)
+
+  # The network-bound parts first, the release list before all: if one fails, no
+  # release has been read yet.
+  rhub <- io$rhub()
+  releases <- r_releases(io$listings(release_majors(rhub))$listing, rhub)
+  check_release_list(con, releases)
+  reread <- unique(reread)
+  unknown <- setdiff(reread, releases$r_version)
+  if (length(unknown)) {
+    stop("asked to read again, and not in the list of releases: ", paste(unknown, collapse = ", "))
+  }
+  members <- parse_authors_file(io$authors_text())
+  replace_table(con, "rbase_core_members", members[, c("name", "given", "family", "status", "left")])
+  accounts <- if (!is.null(io$accounts)) io$accounts() else account_names()
+  replace_table(con, "rbase_accounts", accounts[, c("account", "name")])
+  got <- io$commits(commits_since(con))
+  upsert_commits(con, got$commits, got$touched)
+
+  # r_releases numbers the full list; keep stored releases in step.
+  stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases")$r_version
+  known <- releases[releases$r_version %in% stored, , drop = FALSE]
+  if (nrow(known)) {
+    DBI::dbExecute(con, "UPDATE rbase_releases SET seq = ? WHERE r_version = ?",
+                   params = list(as.integer(known$seq), known$r_version))
+  }
+  # To be read again is to be unread. A run that cannot read one of these stops below, so
+  # no database is published in which a release has lost the mark that it was read.
+  forget <- function(versions) {
+    if (length(versions)) {
+      DBI::dbExecute(con, "DELETE FROM rbase_read_state WHERE r_version = ?", params = list(versions))
+    }
+  }
+  forget(reread)
+  unread <- function() {
+    setdiff(releases$r_version, DBI::dbGetQuery(con, "SELECT r_version FROM rbase_read_state")$r_version)
+  }
+  pending <- unread()
+  asked <- pending %in% reread
+  todo <- pending[asked | cumsum(!asked) <= budget_releases - sum(asked)]
+
+  n_read <- 0L
+  because <- character()   # the release asked for that led to reading another, named by the other
+  failed <- character()    # why a release could not be read again, named by the release
+  while (length(todo)) {
+    v <- todo[1]
+    todo <- todo[-1]
+    rel <- releases[releases$r_version == v, , drop = FALSE]
+    got <- fetch_release(io, rel)
+    if (is.null(got$failed)) {
+      got <- c(got, store_release(con, io, rel, got))
+      unlink(got$paths)
+    } else if (!v %in% c(reread, names(because))) {
+      message(sprintf("R %s: %s; left for the next run", v, got$failed))
+      next
+    }
+    if (!is.null(got$failed)) {
+      message(sprintf("R %s: could not be read again: %s", v, got$failed))
+      failed[v] <- got$failed
+      next
+    }
+    n_read <- n_read + 1L
+    # When the newest code of a package has gone with this read, the release before it
+    # is the newest again. Its latest-only rows are not stored, so it is read again too.
+    fallback <- setdiff(got$fallback, names(failed))
+    forget(fallback)
+    because[setdiff(fallback, reread)] <- if (v %in% names(because)) because[[v]] else v
+    pending <- union(pending, fallback)
+    todo <- union(todo, fallback)
+  }
+  if (length(failed)) stop_unread(failed, because)
+
+  rebuild_from_releases(con)
+  compared <- compare_exports(con, releases$r_version, around = pending)
+  remaining <- length(unread())
+  failures <- analyser_failures(con)
+  changed <- !existed || n_read > 0L || compared > 0L || !identical(before, change_snapshot(con))
+  DBI::dbDisconnect(con)
+  on.exit()
+  write_manifest(out_dir, published, prior, changed = changed, complete = remaining == 0L,
+                 failures = failures)
+  list(changed = changed, remaining = remaining)
+}
+
+# Stop the run for the releases that could not be read again, naming each with its reason.
+# simpleError(), because stop() cuts a long message short.
+stop_unread <- function(failed, because) {
+  failed <- failed[order(numeric_version(names(failed)))]
+  why <- ifelse(names(failed) %in% names(because),
+                sprintf(" (read again because of R %s)", because[names(failed)]), "")
+  stop(simpleError(paste(c(
+    "a release could not be read again, so nothing is published and the published rows stay as they are.",
+    sprintf("R %s%s: %s", names(failed), why, one_line(failed)),
+    paste("To go on, run the workflow again without them in `reread`. For one read again because of",
+          "another, leave out the other.")), collapse = "\n")))
+}
+
+# Download a release and read its tarball, trying each download three times.
+# @return list(paths, read), or list(failed), why it could not be.
+fetch_release <- function(io, rel) {
+  paths <- character()
+  pause <- if (is.null(io$pause)) function(n) NULL else io$pause
+  download <- function(file) with_retries(function() io$download(file), attempts = 3L, pause = pause)
+  tryCatch({
+    paths <- download(rel$tarball)
+    if (!is.na(rel$recommended_tarball)) paths <- c(paths, download(rel$recommended_tarball))
+    list(paths = paths, read = read_tarball(paths[1], rel$r_version, paths[2]))
+  }, error = function(e) {
+    unlink(paths)
+    list(failed = paste("could not be downloaded or read:", conditionMessage(e)))
+  })
+}
+
+# Analyse one fetched release and replace all its rows: code, release tables, read state.
+# A release that has code keeps every row when the analyser fails on it or on one of its
+# packages; one that has none gets the failure as its outcome.
+# @return list(failed), why the release was kept as it was, or list(fallback), the releases
+#   that became the newest with code of a package, because this one no longer has code for it.
+store_release <- function(con, io, rel, got) {
+  v <- rel$r_version
+  was_newest <- names(which(newest_code(con) == v))
+  a <- NULL
+  state <- data.frame(r_version = v, read_at = now_utc(), analyzer_version = NA_character_,
+                      outcome = "ok", stringsAsFactors = FALSE)
+  if (numeric_version(v) < numeric_version(FIRST_ANALYSED)) {
+    state$outcome <- sprintf("not analysed: before %s", FIRST_ANALYSED)
+  } else {
+    a <- tryCatch(io$analyzer(got$paths[1], v, rel$released), error = function(e) e)
+    if (inherits(a, "condition")) {
+      state$outcome <- paste("analyser failed:", conditionMessage(a))
+      a <- NULL
+    } else {
+      state <- a$read_state
+    }
+    if (state$outcome != "ok" && v %in% stored_code(con)$version) return(list(failed = state$outcome))
+  }
+  clear_code_rows(con, v)
+  if (!is.null(a)) write_code_rows(con, a, v)
+
+  t <- tarball_tables(list(got$read), rel)
+  DBI::dbWithTransaction(con, {
+    replace_releases(con, "rbase_releases", t$rbase_releases, v)
+    replace_releases(con, "rbase_package_releases", t$rbase_package_releases, v)
+    rec <- t$rbase_recommended
+    rec$bundle <- as.character(rec$bundle)
+    replace_releases(con, "rbase_recommended", rec, v)
+    replace_releases(con, "rbase_attached", if (length(got$read$attached)) {
+      data.frame(r_version = v, package = unique(got$read$attached), stringsAsFactors = FALSE)
+    }, v)
+  })
+  write_read_state(con, state[, .READ_STATE_COLS])
+  now <- newest_code(con)
+  list(fallback = setdiff(unname(now[names(now) %in% was_newest]), v))
+}
+
+# A database file's size, hash and rows per table, read without changing it.
+describe_db <- function(db_path) {
+  con <- DBI::dbConnect(RSQLite::SQLite(), db_path, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  names <- DBI::dbGetQuery(con, "SELECT name FROM sqlite_master
+                                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")$name
+  tables <- lapply(stats::setNames(names, names), function(t) {
+    DBI::dbGetQuery(con, sprintf('SELECT COUNT(*) AS n FROM "%s"', t))$n
+  })
+  list(db_bytes = file.size(db_path), db_sha256 = file_sha256(db_path), tables = tables)
+}
+
+# Read the manifest in out_dir and remove it.
+# @return its fields, or NULL when there is none or it cannot be read.
+take_manifest <- function(out_dir) {
+  path <- file.path(out_dir, UPDATE_MANIFEST)
+  got <- tryCatch(jsonlite::read_json(path), error = function(e) NULL, warning = function(w) NULL)
+  unlink(path)
+  got
+}
+
+#' Write the manifest to publish. It describes the database that will be on the release
+#' after this run: this run's when it changed, and otherwise the published one, `prior`,
+#' which this run's file no longer matches byte for byte. An unchanged run keeps the
+#' published manifest, `published`, or writes a new one when that is missing or describes
+#' another file, as after a publish that stopped between the two uploads.
+write_manifest <- function(out_dir, published, prior, changed, complete, failures) {
+  now <- now_utc()
+  describe <- function(db) c(list(db_filename = UPDATE_DB), db, list(generated_at = now))
+  manifest <- if (changed) {
+    describe(describe_db(file.path(out_dir, UPDATE_DB)))
+  } else if (is.list(published) && identical(published$db_sha256, prior$db_sha256)) {
+    published
+  } else {
+    describe(prior)
+  }
+  manifest$complete <- complete
+  manifest$analyser_failures <- failures
+  manifest$changed <- changed
+  manifest$last_checked <- now
+  jsonlite::write_json(manifest, file.path(out_dir, UPDATE_MANIFEST), auto_unbox = TRUE, pretty = TRUE)
+  invisible(manifest)
+}
+
+# Someone else's words, kept to one line of a code block in the job summary.
+one_line <- function(text) gsub("`", "'", gsub("[[:space:]]+", " ", text), fixed = TRUE)
+
+# Say in the job summary what is left to do: the releases unread, and those a person has
+# to ask for.
+write_summary <- function(path, out_dir, remaining) {
+  add_to_summary(path, sprintf("Releases left to read: %d", remaining))
+  failures <- jsonlite::fromJSON(file.path(out_dir, UPDATE_MANIFEST))$analyser_failures
+  if (NROW(failures) == 0L) return(invisible(NULL))
+  add_to_summary(path, "",
+                 sprintf("The analyser failed on %d. To read one again, run the workflow with it in `reread`.",
+                         nrow(failures)),
+                 "", "```", sprintf("R %s: %s", failures$r_version, one_line(failures$outcome)), "```")
+}
+
+# Download a file, or leave none: download.file() only warns when fewer bytes came than
+# the server promised.
+download_whole <- function(url, dest) {
+  failed <- function(e) {
+    unlink(dest)
+    stop(sprintf("could not download %s: %s", url, conditionMessage(e)), call. = FALSE)
+  }
+  tryCatch(utils::download.file(url, dest, mode = "wb", quiet = TRUE), error = failed, warning = failed)
+  dest
+}
+
+# The real outside world.
+real_io <- function() {
+  options(timeout = max(600, getOption("timeout")))
+  list(
+    listings = function(majors) read_listings(majors),
+    rhub = function() jsonlite::fromJSON(RHUB_VERSIONS_URL, simplifyVector = FALSE),
+    download = function(file) {
+      major <- sub("\\..*$", "", sub("^R-", "", file))
+      download_whole(sprintf("%s/R-%s/%s", CRAN_BASE, major, file), tempfile(fileext = paste0("-", file)))
+    },
+    pause = function(n) Sys.sleep(15 * n),
+    authors_text = function() readLines(AUTHORS_URL, warn = FALSE),
+    commits = function(since_date) read_commits("https://github.com/wch/r-source", since_date),
+    analyzer = analyze_release)
+}
+
+if (sys.nframe() == 0L) {
+  for (f in c("config", "helpers", "releases", "tarball", "people", "commits", "context", "binary")) {
+    source(file.path("scripts", paste0(f, ".R")))
+  }
+  for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
+  for (f in c("release_text", "export", "r_code", "analyze")) source(file.path("scripts", paste0(f, ".R")))
+  args <- commandArgs(trailingOnly = TRUE)
+  out <- if (length(args) >= 1L) args[1L] else "out"
+  summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")
+  quit(save = "no", status = exit_status("The daily run stopped", summary_path, function() {
+    res <- run_update(real_io(), out, reread = split_versions(Sys.getenv("REREAD")))
+    cat(sprintf("changed: %s; releases left to read: %d\n", res$changed, res$remaining))
+    write_summary(summary_path, out, res$remaining)
+  }))
+}

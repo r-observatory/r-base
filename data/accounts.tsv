@@ -1,0 +1,8 @@
+account	name	evidence
+bates	Douglas M. Bates	src/library/splines/man/splines-package.Rd:25
+duncan	Duncan Temple Lang	src/library/base/man/getLoadedDLLs.Rd:46
+ihaka	Ross Ihaka	src/main/util.c:3044
+maechler	Martin Maechler	src/library/base/man/noquote.Rd:47
+paul	Paul Murrell	src/library/grid/man/grid-package.Rd:43
+ripley	Brian D. Ripley	src/library/utils/man/person.Rd:209
+tlumley	Thomas Lumley	doc/manual/R-FAQ.texi:995
