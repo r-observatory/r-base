@@ -363,4 +363,6 @@ if (sys.nframe() == 0L) {
   out <- if (length(args) >= 1L) args[1L] else "out"
   res <- run_update(real_io(), out)
   cat(sprintf("changed: %s; releases left to read: %d\n", res$changed, res$remaining))
+  add_to_summary(Sys.getenv("GITHUB_STEP_SUMMARY"),
+                 sprintf("Releases left to read: %d", res$remaining))
 }

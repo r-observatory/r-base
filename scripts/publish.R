@@ -1,11 +1,15 @@
 #!/usr/bin/env Rscript
 # scripts/publish.R: puts this run's database and manifest on the `current`
-# release. Copied from bioconductor-metadata. Run: GH_REPO=owner/repo Rscript scripts/publish.R out
+# release, or the manifest alone when the database is as published. Copied from
+# bioconductor-metadata, then given the checks a history needs: only HTTP 404 means
+# there is no release, and a database never replaces one with more releases.
+# Needs helpers.R. Run: GH_REPO=owner/repo Rscript scripts/publish.R out
 
 PUBLISH_TAG      <- "current"
+PUBLISH_DB       <- "r-base.db"
+PUBLISH_MANIFEST <- "manifest.json"
 # The database goes first, so the new manifest is never on the release before its database.
-PUBLISH_FILES    <- c("r-base.db", "manifest.json")
-file_sha256 <- function(path) tolower(digest::digest(file = path, algo = "sha256"))
+PUBLISH_FILES    <- c(PUBLISH_DB, PUBLISH_MANIFEST)
 PUBLISH_ASSET_JQ <- ".[] | [.id, .name, .size, .state, .digest] | @tsv"
 
 # No download of this release (by exact name, or *.db) matches this name.
@@ -24,6 +28,36 @@ asset_path <- function(repo, id) sprintf("repos/%s/releases/assets/%s", repo, id
 delete_cmd <- function(repo, id) sprintf("gh api -X DELETE %s", asset_path(repo, id))
 rename_cmd <- function(repo, id, name) {
   sprintf("gh api -X PATCH %s -f name=%s", asset_path(repo, id), name)
+}
+
+# The HTTP status the release's address answers with, or NA when gh got no answer.
+release_status <- function(gh, repo, tag) {
+  first <- gh(c("api", "-i", sprintf("repos/%s/releases/tags/%s", repo, tag)))$out[1L]
+  if (!grepl("^HTTP/[0-9.]+ [0-9]{3}", first)) return(NA_integer_)
+  as.integer(sub("^HTTP/[0-9.]+ ([0-9]{3}).*$", "\\1", first))
+}
+
+#' Whether the release is there. gh release view fails alike for a missing release, a
+#' rate limit and a timeout, so the status is read, and only 404 means it is not. Any
+#' other answer is asked for again, then stops the run.
+release_exists <- function(gh, repo, tag, attempts, pause) {
+  with_retries(function() {
+    status <- release_status(gh, repo, tag)
+    if (!status %in% c(200L, 404L)) {
+      stop(sprintf("could not tell whether release '%s' of %s exists: %s", tag, repo,
+                   if (is.na(status)) "gh gave no answer" else paste("HTTP", status)))
+    }
+    status == 200L
+  }, attempts, pause)
+}
+
+create_release <- function(gh, repo, tag, target) {
+  args <- c("release", "create", tag, "--repo", repo, if (nzchar(target)) c("--target", target),
+            "--title", "r-base (rolling)", "--notes",
+            paste("Rolling database of the packages that ship with R: releases, authors,",
+                  "R Core, commits and code."), "--latest")
+  if (!identical(gh(args)$status, 0L)) stop(sprintf("could not create release '%s'", tag))
+  invisible(NULL)
 }
 
 release_id <- function(gh, repo, tag) {
@@ -49,6 +83,63 @@ list_release_assets <- function(gh, repo, rid) {
   field <- function(i) vapply(f, function(x) if (length(x) >= i) x[[i]] else "", "")
   data.frame(id = field(1), name = field(2), size = as.numeric(field(3)),
              state = field(4), digest = field(5), stringsAsFactors = FALSE)
+}
+
+# The row of a finished asset, or no row.
+uploaded_asset <- function(assets, name) {
+  assets[assets$name == name & assets$state == "uploaded", , drop = FALSE]
+}
+
+#' Download one asset, a row of list_release_assets(), into `dir`, and check it against
+#' the size and digest the release gives.
+#' @return the file's path.
+fetch_asset <- function(gh, repo, tag, asset, dir, attempts, pause) {
+  path <- file.path(dir, asset$name)
+  with_retries(function() {
+    r <- gh(c("release", "download", tag, "--repo", repo, "--pattern", asset$name,
+              "--dir", dir, "--clobber"))
+    whole <- identical(r$status, 0L) && file.exists(path) && file.size(path) == asset$size &&
+      (!nzchar(asset$digest) || identical(asset$digest, paste0("sha256:", file_sha256(path))))
+    if (!whole) {
+      unlink(path)
+      stop(sprintf("could not download %s of release '%s' whole", asset$name, tag))
+    }
+    path
+  }, attempts, pause)
+}
+
+#' Stop when the database in `db_path` has fewer releases than the published manifest
+#' says are published. A release with no manifest has nothing to compare with; one whose
+#' manifest cannot be fetched or read stops too.
+check_no_release_lost <- function(gh, repo, tag, assets, db_path, attempts, pause) {
+  asset <- uploaded_asset(assets, PUBLISH_MANIFEST)
+  if (nrow(asset) == 0L) return(invisible(NULL))
+  dir <- tempfile("published")
+  dir.create(dir)
+  on.exit(unlink(dir, recursive = TRUE), add = TRUE)
+  path <- fetch_asset(gh, repo, tag, asset, dir, attempts, pause)
+  published <- tryCatch(jsonlite::read_json(path)$tables$rbase_releases, error = function(e) NULL)
+  if (!is.numeric(published) || length(published) != 1L) {
+    stop("the published manifest.json does not say how many releases are published, so the ",
+         "published database was left as it is. Correct that file, or delete it from the release.")
+  }
+  con <- DBI::dbConnect(RSQLite::SQLite(), db_path, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  now <- DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_releases")$n
+  if (now < published) {
+    stop(sprintf("this run's r-base.db has %d releases and the published one has %d, so nothing was published.",
+                 as.integer(now), as.integer(published)))
+  }
+  invisible(NULL)
+}
+
+# Stop when a manifest about to be published alone is not the published database's.
+check_describes_published <- function(assets, manifest) {
+  db <- uploaded_asset(assets, PUBLISH_DB)
+  if (!identical(db$digest, paste0("sha256:", manifest$db_sha256))) {
+    stop("this run's manifest.json does not describe the r-base.db on the release, so it was not published.")
+  }
+  invisible(NULL)
 }
 
 # Lists the release until ok(assets) holds, or gives up.
@@ -158,21 +249,42 @@ swap_asset <- function(gh, repo, rid, tag, file, final, attempts = 3L,
   invisible(up$id)
 }
 
-#' Publish out_dir's database and manifest to the release, one swap each.
+#' Publish out_dir's database and manifest to the release, one swap each. When the
+#' manifest says the run changed nothing, only the manifest is swapped.
+#' @param target the commit a new release is made at.
 #' @return 0 on success, 1 on any failure; the message and the job summary say why.
-publish_release <- function(out_dir, repo, tag = PUBLISH_TAG, files = PUBLISH_FILES,
-                            gh = gh_cli, attempts = 3L,
-                            pause = function(n) Sys.sleep(20 * n), summary_path = "") {
+publish_release <- function(out_dir, repo, tag = PUBLISH_TAG, gh = gh_cli, attempts = 3L,
+                            pause = function(n) Sys.sleep(20 * n), summary_path = "",
+                            target = "") {
   stage <- file.path(out_dir, "publish")
   on.exit(unlink(stage, recursive = TRUE), add = TRUE)
-  tryCatch({
+  exit_status("Publish to the current release stopped", summary_path, function() {
     if (!nzchar(repo)) stop("GH_REPO is not set")
-    paths <- file.path(out_dir, files)
-    if (!all(file.exists(paths))) {
-      stop("nothing to publish, missing: ", paste(paths[!file.exists(paths)], collapse = " "))
+    present <- function(files) {
+      paths <- file.path(out_dir, files)
+      if (!all(file.exists(paths))) {
+        stop("nothing to publish, missing: ", paste(paths[!file.exists(paths)], collapse = " "))
+      }
+      paths
     }
-    rid <- release_id(gh, repo, tag)
-    clear_leftover_uploads(gh, repo, list_release_assets(gh, repo, rid), files)
+    manifest <- jsonlite::read_json(present(PUBLISH_MANIFEST))
+    files <- if (isTRUE(manifest$changed)) PUBLISH_FILES else PUBLISH_MANIFEST
+    paths <- present(files)
+
+    if (!release_exists(gh, repo, tag, attempts, pause)) {
+      if (!isTRUE(manifest$changed)) {
+        stop(sprintf("release '%s' has gone since this run read it; nothing was published.", tag))
+      }
+      create_release(gh, repo, tag, target)
+    }
+    rid <- with_retries(function() release_id(gh, repo, tag), attempts, pause)
+    assets <- with_retries(function() list_release_assets(gh, repo, rid), attempts, pause)
+    if (isTRUE(manifest$changed)) {
+      check_no_release_lost(gh, repo, tag, assets, paths[1L], attempts, pause)
+    } else {
+      check_describes_published(assets, manifest)
+    }
+    clear_leftover_uploads(gh, repo, assets, PUBLISH_FILES)
     unlink(stage, recursive = TRUE)
     dir.create(stage, recursive = TRUE)
     for (i in seq_along(files)) {
@@ -180,22 +292,15 @@ publish_release <- function(out_dir, repo, tag = PUBLISH_TAG, files = PUBLISH_FI
       if (!file.copy(paths[i], staged)) stop("could not stage ", paths[i])
       swap_asset(gh, repo, rid, tag, staged, files[i], attempts, pause)
     }
-    0L
-  }, error = function(e) {
-    msg <- conditionMessage(e)
-    message("publish stopped: ", msg)
-    if (nzchar(summary_path)) {
-      cat("## Publish to the current release stopped", "", "```", msg, "```",
-          file = summary_path, sep = "\n", append = TRUE)
-    }
-    1L
   })
 }
 
 if (sys.nframe() == 0L) {
+  source(file.path("scripts", "helpers.R"))
   args <- commandArgs(trailingOnly = TRUE)
   quit(save = "no", status = publish_release(
     if (length(args) >= 1L) args[1L] else "out",
     repo = Sys.getenv("GH_REPO"),
-    summary_path = Sys.getenv("GITHUB_STEP_SUMMARY")))
+    summary_path = Sys.getenv("GITHUB_STEP_SUMMARY"),
+    target = Sys.getenv("GITHUB_SHA")))
 }

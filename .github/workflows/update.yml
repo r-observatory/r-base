@@ -105,49 +105,28 @@ jobs:
       - name: Run unit tests
         run: Rscript tests/testthat.R
 
-      - name: Download the prior database
+      # The first run has no release, or one without r-base.db, and starts the history.
+      # Only HTTP 404 means there is no release: any other answer, and a download that
+      # fails, stops the run here rather than start the history over (scripts/prior.R).
+      - name: Fetch the published database
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p out
-          # The first run has no release and so no database. A release that exists
-          # without one is the same case; a download that fails on an existing
-          # asset is not, and stops the run rather than start the history over.
-          ASSETS=""
-          if gh release view current >/dev/null 2>&1; then
-            ASSETS=$(gh release view current --json assets -q '.assets[].name')
-          fi
-          if grep -qx r-base.db <<<"$ASSETS"; then
-            gh release download current --pattern r-base.db --dir out
-          else
-            echo "No prior r-base.db; this run starts the history."
-          fi
+          GH_REPO: ${{ github.repository }}
+        run: Rscript scripts/prior.R out
 
       - name: Build r-base.db
         run: Rscript scripts/update.R out
 
-      # Uploaded once per run, and only when the database differs from the prior one.
-      # scripts/publish.R uploads each file under a temporary name, checks it, deletes
-      # the old asset and renames the upload.
+      # The manifest is published on every run, because the data merge waits for its
+      # last_checked; the database only when it changed. scripts/publish.R creates the
+      # release when there is none, refuses a database with fewer releases than the
+      # published one, uploads each file under a temporary name, checks it, deletes the
+      # old asset and renames the upload.
       - name: Publish to the "current" release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          CHANGED=$(jq -r '.changed' out/manifest.json)
-          if ! gh release view current >/dev/null 2>&1; then
-            gh release create current --target "$GITHUB_SHA" --title "r-base (rolling)" \
-              --notes "Rolling database of the packages that ship with R: releases, authors, R Core, commits and code." --latest
-            CHANGED=true
-          fi
-          if [ "$CHANGED" = "true" ]; then
-            Rscript scripts/publish.R out
-          else
-            echo "Nothing changed; the release is left as it is."
-          fi
-          echo "complete: $(jq -r '.complete' out/manifest.json)" >> "$GITHUB_STEP_SUMMARY"
+        run: Rscript scripts/publish.R out
 
   keepalive:
     # GitHub disables a public repository's scheduled workflows after 60 days

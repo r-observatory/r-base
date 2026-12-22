@@ -83,3 +83,23 @@ test_that("a quiet run writes the manifest a release lacks, or holds damaged", {
   expect_false(run_day(io, release)$changed)
   expect_describes_db(release)
 })
+
+test_that("fetch, run and publish work together on a first, a changed and a quiet day", {
+  gh <- local_fake_gh(released = FALSE)
+  day <- function(io) {
+    out <- withr::local_tempdir()
+    got <- with_log(c(fetch_prior(out, PUB_REPO, pause = no_pause), run_update(io, out)$changed,
+                      publish_release(out, PUB_REPO, pause = no_pause)))
+    expect_identical(got$value[c(1, 3)], c(0L, 0L), label = got$log)
+    m <- jsonlite::fromJSON(gh$text("manifest.json"))
+    expect_identical(m$db_sha256, file_sha256(gh$path("r-base.db")))
+    list(changed = got$value[2] == 1L, manifest = m)
+  }
+  expect_true(day(fake_io(releases = "4.6.1"))$changed)
+  first <- day(fake_io(releases = c("4.6.1", "4.6.2")))
+  expect_true(first$changed)
+  quiet <- day(fake_io(releases = c("4.6.1", "4.6.2")))
+  expect_false(quiet$changed)
+  expect_identical(quiet$manifest$db_sha256, first$manifest$db_sha256)
+  expect_setequal(gh$names(), c("r-base.db", "manifest.json"))
+})
