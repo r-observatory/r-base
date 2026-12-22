@@ -38,7 +38,8 @@ Per-release rows (`rbase_releases`, `rbase_package_releases`, `rbase_recommended
 across runs; `rbase_packages` and `rbase_authors` are rebuilt from all stored releases each run,
 so a run that reads only a newer release keeps each package's first release. A tarball is
 downloaded up to three times. A release that cannot be downloaded, or whose tarball is damaged,
-stays unread and the next run tries it again.
+stays unread and the next run tries it again. One named in `reread` stops the run instead (see
+below).
 
 ### manifest.json
 
@@ -68,10 +69,25 @@ commas or spaces:
 gh workflow run update.yml --repo r-observatory/r-base -f reread="4.6.2, 4.5.0"
 ```
 
-That run reads them whatever the budget of 40, and replaces everything stored for them. If one
-cannot be downloaded, its old rows stay and the next run reads it without being asked. If a
-package's newest release fails this time, the release before it is read again as well, to put
-back the rows kept only for the newest one (`rbase_datasets`, `rbase_description_fields`).
+That run reads them whatever the budget of 40, and replaces everything stored for each one it
+reads.
+
+A re-read succeeds, or the run publishes nothing. When a release in `reread` cannot be
+downloaded, or the analyser fails on one that has code stored, on the whole of it or on one
+package, its stored rows are left alone. The run still tries the rest of the list, then stops.
+The job summary names every release that failed and why. Take those out of `reread` and run the
+workflow again. A release with no code stored has nothing to lose: if the analyser fails on it
+again, the failure is recorded again and the run goes on.
+
+A re-read can work and find no code for a package it had before. If that was the package's
+newest release, the release before it is read again too, to put back the rows kept only for the
+newest one (`rbase_datasets`, `rbase_description_fields`). If that one fails, the run stops as
+above, and the summary says which release in `reread` led to it.
+
+Check that the re-read ran. Only one run can wait while another is in progress, and GitHub
+cancels the waiting one when a newer one is queued, so a waiting re-read can be dropped.
+`gh run list --repo r-observatory/r-base --workflow update.yml` then shows it as `cancelled`;
+start it again.
 
 The order in which releases are read, failures on the way and later repairs make no difference
 to the tables. Only `read_at` and the numbers in `content_id` depend on them.
@@ -89,12 +105,14 @@ stops when:
   a release already stored is missing. The message names it. The folders read are `R-0` to `R-4`
   and any later major version r-hub lists.
 - `reread` names something that is not a listed release.
+- A release could not be read again (see above).
 - The new database has fewer releases than the published manifest counts. To start the history
   over on purpose, delete both files from the release first.
 
 A publish can also stop half way. Between the two files, the next run repairs the manifest.
 Between deleting an old file and renaming the new one, the summary gives the `gh` command that
-finishes it, and no later run publishes until that is done.
+finishes it. Every later run stops with the same command until that is done; don't delete the
+files then, because the full database is on the release under a temporary name.
 
 ### Exports
 
