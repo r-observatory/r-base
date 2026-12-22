@@ -165,8 +165,8 @@ write_code_rows <- function(con, a, version) {
 #' A release is compared with the package's previous one that has code. Added are the
 #' functions it exports whose names the previous one did not offer, and removed those the
 #' previous one exported whose names it does not offer. A function that becomes a
-#' primitive, an alias or another package's leaves the list of functions and is still
-#' offered, so it is neither.
+#' primitive or an alias, or that is exported again from another package, leaves the list
+#' of functions and is still offered, so it is neither.
 #'
 #' Both arrays stay NULL when there is no release to compare with, when one of the two has
 #' a NAMESPACE (n_exports known) and the other does not (the helpers it hides would read as

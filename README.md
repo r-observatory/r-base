@@ -132,7 +132,8 @@ package's previous analysed one:
 - removed: functions the previous one exported, whose names the release does not offer.
 
 What a package offers is more than its exported functions, so a function that is now a
-primitive (`max`), an alias (`prop.table`) or another package's is neither added nor removed:
+primitive (`max`) or an alias (`prop.table`), or that the package now exports again from another
+package, is neither added nor removed:
 
 - With a NAMESPACE, it offers every name in `export()`, its own or another package's, and the
   names an `exportPattern()` matches among those its R code assigns.
@@ -140,7 +141,10 @@ primitive (`max`), an alias (`prop.table`) or another package's is neither added
   also offers R's primitives, read from the table in `src/main/names.c`. Names for one platform
   count, as in the list of functions.
 
-A function that moves to another package is removed from the first: `plot` left base for
+The lists hold functions written in R code. A new primitive, such as `seq_len` in R 2.4.0, isn't
+listed as added, and a name that was already a primitive or an alias isn't listed when it goes.
+
+A function that moves to another package, and that the first no longer exports, is removed from the first: `plot` left base for
 graphics in R 1.9 and is in base again since R 4.0.
 
 `[]` means compared, and none. Both are NA for the first release, when one of the two has a
