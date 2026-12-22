@@ -65,3 +65,21 @@ test_that("update.R sources every script but the workflow's other two steps", {
   scripts <- sub("[.]R$", "", list.files(test_path("..", "..", "scripts"), pattern = "[.]R$"))
   expect_setequal(sourced, setdiff(scripts, c("update", "prior", "publish")))
 })
+
+# The lines of one job of a workflow.
+job_lines <- function(yml, job) {
+  starts <- grep("^  [a-z]+:$", yml)
+  from <- which(yml == paste0("  ", job, ":"))
+  yml[from:(min(starts[starts > from], length(yml) + 1L) - 1L)]
+}
+
+test_that("the job that runs R's data scripts leaves no token on the disk, and needs none", {
+  job <- job_lines(workflow("update.yml"), "update")
+  at <- grep("uses: actions/checkout@", job)
+  expect_length(at, 1L)
+  expect_identical(job[at + 1:2], c("        with:", "          persist-credentials: false"))
+  expect_false(any(grepl("\\bgit (push|fetch|pull|commit)\\b", run_lines(job))))
+  # The job that commits keeps git's credential, and runs no script of R's.
+  other <- job_lines(workflow("update.yml"), "keepalive")
+  expect_false(any(grepl("persist-credentials|Rscript", other)))
+})
