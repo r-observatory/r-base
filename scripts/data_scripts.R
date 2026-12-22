@@ -128,7 +128,13 @@ measure_data_scripts <- function(datasets, dir, limit = .analyzer_limit()) {
   all <- .rbind_datasets(list(datasets[rest, , drop = FALSE], made))
   all <- all[order(c(rest, from)), , drop = FALSE]
   rownames(all) <- NULL
-  list(datasets = all, not_run = sprintf("%s (%s)", files, why)[!is.na(why)])
+  failed <- !is.na(why)
+  list(datasets = all, not_run = sprintf("%s (%s)", files[failed], vapply(why[failed], short_reason, "")))
+}
+
+# A script's error, cut to a length that fits in a line of the log.
+short_reason <- function(text, bytes = 200L) {
+  paste0(.head_bytes(text, bytes), if (nchar(text, type = "bytes") > bytes) "...")
 }
 
 # Whether a file is named after the dataset: data/stack.x.R, data/rock.tab.gz.

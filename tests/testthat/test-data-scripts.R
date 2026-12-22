@@ -192,6 +192,15 @@ test_that("a script that cannot be run leaves its dataset as it was, and is name
   expect_identical(c(got$datasets$name, got$datasets$confidence), c("old", "needs_r"))
 })
 
+test_that("a long reason is cut in the log", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  tb <- datasets_tarball("1.0.0", list("data/a.R" = "stop(strrep('x', 25000L))", "data/b.R" = "stop('short')"))
+  said <- capture_messages(analyze_release(tb, "1.0.0"))
+  expect_length(said, 1L)
+  expect_lt(nchar(said), 500L)
+  expect_match(said, "data/a.R \\(x{100,}\\.\\.\\.\\); datasets data/b.R \\(short\\)")
+})
+
 test_that("a script whose saved objects the analyser cannot read keeps its row, and is named", {
   skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
   real <- analyze_with_binary
