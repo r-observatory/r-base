@@ -110,6 +110,17 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
     avg(n_params[exported]), mid(n_params[exported])), EXPORT_SPLIT_COLS)
 }
 
+# The summary columns that count help pages.
+HELP_COLS <- c("n_help_topics", "n_help_topics_data", "n_help_topics_internal", "n_help_topics_package",
+               "help_pages_with_examples", "rd_example_pages")
+
+# Whether a package folder has help the analyser cannot read: files in man/, and none of
+# them Rd. R 0.49 wrote its help with other macros, TITLE(abline @@ ...).
+.help_is_not_rd <- function(dir) {
+  files <- list.files(file.path(dir, "man"), recursive = TRUE)
+  length(files) > 0L && !any(grepl("\\.[Rr][Dd]$", files))
+}
+
 # One package's rows at one release, from the analyzer's metrics.
 .package_rows <- function(metrics, package, r_version, released, dir) {
   if (is.null(metrics[["analyzer_version"]])) {
@@ -125,6 +136,7 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
   metrics[["version"]]  <- r_version
   metrics[["released"]] <- released
   summary <- lapply(metrics, function(x) if (is.null(x) || length(x) != 1L) NA else x)
+  if (.help_is_not_rd(dir)) summary[HELP_COLS] <- NA_integer_
 
   functions <- if (!is.null(fns) && nrow(fns) > 0L) {
     data.frame(package = package, version = r_version, lang = fns$lang, name = fns$name,
@@ -223,14 +235,19 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
   failed <- character()
   for (package in present) {
     dir <- package_dir(src_root, package, r_version)
+    r_names <- name_r_files(dir)
     metrics <- tryCatch({
       code <- read_r_code(dir, package)
-      analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit)
+      m <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit)
+      check_r_code_seen(m, code)
+      m
     }, error = function(e) e)
     if (inherits(metrics, "condition")) {
       failed <- c(failed, paste0(package, ": ", conditionMessage(metrics)))
     } else {
       rows <- .package_rows(metrics, package, r_version, released, dir)
+      renamed <- rows$functions$file %in% names(r_names)
+      rows$functions$file[renamed] <- r_names[rows$functions$file[renamed]]
       rows$offered <- data.frame(package = package, version = r_version, names = json_array(code$offered),
                                  stringsAsFactors = FALSE)
       read[[package]] <- rows

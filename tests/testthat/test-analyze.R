@@ -120,6 +120,7 @@ tarball_of <- function(version, files, env = parent.frame()) {
   out
 }
 TINY_NAMES_C <- c("FUNTAB R_FunTab[] =", "{", "{\"max\", do_max, 0, 1, -1, PP_FUNCALL, 0},", "{NULL, NULL, 0, 0, 0}", "};")
+RD <- c("\\name{abline}", "\\alias{abline}", "\\title{Lines}", "\\examples{", "abline()", "}")
 offered_of <- function(got, package) jsonlite::fromJSON(got$offered$names[got$offered$package == package])
 
 test_that("a release says what each package offers", {
@@ -130,6 +131,59 @@ test_that("a release says what each package offers", {
   expect_identical(got$read_state$outcome, "ok")
   expect_setequal(offered_of(got, "base"), c("T", "a", "b", "max"))
   expect_identical(offered_of(got, "utils"), "u")
+})
+
+test_that("R code in files with no extension is read, and stored under the names R gave them", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  # 0.60.0 and the 0.61s, whose help is Rd.
+  got <- analyze_release(tarball_of("0.60.0", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/R/abline" = c("abline <-", "function(a) {", "  a", "}"),
+    "src/library/base/R/lower.tri" = "lower.tri <- function(x) x", "src/library/base/man/abline.Rd" = RD)), "0.60.0")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$name, c("abline", "lower.tri"))
+  expect_identical(got$functions$file, c("R/abline", "R/lower.tri"))
+  expect_identical(got$summary$loc_r, 5L)
+  expect_identical(got$summary$n_help_topics, 1L)
+})
+
+test_that("0.49's funs/ is read as R code, and its help, which is no Rd, is unknown", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("0.49", list(
+    "src/main/names.c" = TINY_NAMES_C, "src/library/base/funs/abline" = "abline <- function(a) a",
+    "src/library/base/man/abline" = c("TITLE(abline @@ Lines)", "ALIAS(abline)", "EXAMPLES(", "abline()", ")"))), "0.49")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$file, "funs/abline")
+  expect_identical(got$summary$loc_r, 1L)
+  expect_identical(got$summary$files_r, 1L)
+  expect_identical(offered_of(got, "base"), c("abline", "max"))
+  for (col in HELP_COLS) expect_true(is.na(got$summary[[col]]), label = col)
+})
+
+test_that("other files beside R code keep their names, and a package without help has none", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  got <- analyze_release(tarball_of("1.5.1", list(
+    "src/library/methods/R/a.R" = "a <- function() 1", "src/library/methods/R/Makefile.win" = "all: x")), "1.5.1")
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$functions$file, "R/a.R")
+  expect_identical(got$summary$n_help_topics, 0L)
+})
+
+test_that("a package whose R code the analyser did not see has failed, and is no zero", {
+  outcome <- function(code, summary) {
+    stub <- file.path(withr::local_tempdir(), "stub.sh")
+    writeLines(c("#!/bin/sh", sprintf("echo '{\"rec\":\"summary\",%s}'", summary)), stub)
+    Sys.chmod(stub, "0755")
+    withr::local_envvar(RPKG_ANALYZER_BIN = stub)
+    got <- analyze_release(tarball_of("4.6.2", list("src/library/stats/R/a.R" = code)), "4.6.2")
+    list(outcome = got$read_state$outcome, rows = nrow(got$summary))
+  }
+  expect_identical(outcome("x <- 1", '"loc_r":0'),
+                   list(outcome = "stats: rpkg-analyzer counted no lines in its R code", rows = 0L))
+  expect_identical(outcome("a <- function() 1", '"loc_r":1'),
+                   list(outcome = "stats: rpkg-analyzer found no function in its R code", rows = 0L))
+  expect_identical(outcome("x <- 1", '"loc_r":1')$outcome, "ok")
+  expect_identical(outcome("", '"loc_r":0')$outcome, "ok")
+  expect_match(outcome("a <- function( {", '"loc_r":1')$outcome, "^stats: could not read R/a.R: ")
 })
 
 # What rpkg-analyzer returns for a package: R functions flagged only by export(),

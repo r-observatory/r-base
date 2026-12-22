@@ -5,6 +5,20 @@
 # The files the analyser reads as R code.
 R_FILE <- "\\.[Rr]$"
 
+# R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name R code after its function, with no extension
+# (R/abline), and 0.49 keeps it in funs/. In a package folder where no file has the
+# extension, move the files to R/ and add it.
+# @return the names R gave the files, named by their new ones; none in any other release.
+name_r_files <- function(dir) {
+  folder <- if (dir.exists(file.path(dir, "funs"))) "funs" else "R"
+  files <- list.files(file.path(dir, folder), recursive = TRUE)
+  if (!length(files) || any(grepl(R_FILE, files))) return(character())
+  if (folder == "funs") file.rename(file.path(dir, "funs"), file.path(dir, "R"))
+  to <- file.path("R", paste0(files, ".R"))
+  file.rename(file.path(dir, "R", files), file.path(dir, to))
+  stats::setNames(file.path(folder, files), to)
+}
+
 # parse(), also for code that only old versions of R could read: strings with an escape R
 # does not know ("\$"), and comparisons in a chain (0 <= x <= n), both errors in today's R.
 parse_r_code <- function(text) {
@@ -114,6 +128,13 @@ assigned_names <- function(code) {
   found$names
 }
 
+# Whether the code holds a function as the analyser looks for one: `name <- function`,
+# at the top level.
+defines_function <- function(code) {
+  is_call_to <- function(e, f) is.call(e) && is.name(e[[1L]]) && as.character(e[[1L]]) %in% f
+  any(vapply(as.list(code), function(e) is_call_to(e, c("<-", "=")) && is_call_to(e[[3L]], "function"), NA))
+}
+
 #' R's primitives, from the lines of src/main/names.c. Each entry of its table is
 #' {"name", c_function, code, eval, arity, ...}. `eval` is three digits, XYZ, and a Y of 1
 #' says that the function is only reached through .Internal(); the others are primitives.
@@ -138,7 +159,8 @@ primitive_names <- function(lines) {
 #' With a NAMESPACE a package offers the names in export(), its own or another package's,
 #' and those of its own that an exportPattern() matches. Without one it offers every name
 #' it assigns, and base also R's primitives.
-#' @return list(offered): the names, sorted.
+#' @return list(offered, lines, functions): the names, sorted; whether there is any code,
+#'   comments aside; and whether it holds a function the analyser should find.
 read_r_code <- function(dir, package) {
   files <- sort(grep(R_FILE, list.files(file.path(dir, "R"), recursive = TRUE), value = TRUE), method = "radix")
   code <- lapply(file.path("R", files), function(file) {
@@ -158,5 +180,16 @@ read_r_code <- function(dir, package) {
   } else {
     names
   }
-  list(offered = sort(unique(offered), method = "radix"))
+  list(offered = sort(unique(offered), method = "radix"), lines = length(code) > 0L,
+       functions = defines_function(code))
+}
+
+# Stop when the analyser did not see a package's R code: its zeros would read as facts.
+check_r_code_seen <- function(metrics, code) {
+  if (code$lines && !isTRUE(metrics$loc_r > 0L)) {
+    stop("rpkg-analyzer counted no lines in its R code", call. = FALSE)
+  }
+  if (code$functions && !any(attr(metrics, "functions")$lang %in% "r")) {
+    stop("rpkg-analyzer found no function in its R code", call. = FALSE)
+  }
 }

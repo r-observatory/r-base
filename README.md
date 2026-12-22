@@ -150,6 +150,18 @@ failed on the package there. Once that release is read, both comparisons are fil
 `rbase_offered` keeps the names each package offers in each release, as one JSON array. It is
 pipeline state, like `rbase_read_state`.
 
+### The oldest releases
+
+R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name the files of base's R code without an extension
+(`R/abline`; `funs/abline` in 0.49), so the analyser would not see them. They get one in the
+copy it reads. `rbase_functions.file` has the name R gave the file.
+
+The help of 0.49 is not Rd but an older format, which the analyser cannot read. Its counts of
+help topics and of pages with examples are NA, not 0. `loc_docs` still counts its lines.
+
+A package whose R code the analyser does not see is a failure of the analyser for that release
+(see `analyser_failures`), and never a package with no code.
+
 ### Other tables
 
 `rbase_description_fields` holds only each package's newest release, and has no rows: no base

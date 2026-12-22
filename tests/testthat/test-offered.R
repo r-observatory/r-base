@@ -59,6 +59,14 @@ test_that("a generic function counts wherever the code makes it", {
                   c(".InitShowMethods", "show", "AIC"))
 })
 
+test_that("it is known whether the code defines a function as the analyser looks for one", {
+  has <- function(code) defines_function(parse_r_code(code))
+  expect_true(has("x <- 1; a <- function() 1"))
+  expect_true(has("'a' = function() 1"))
+  expect_false(has("a <- 1; b <- local(function() 1); c <- d <- function() 1; if(x) e <- function() 1"))
+  expect_false(has(""))
+})
+
 NAMES_C <- c("/* eval: XYZ {\"no\", do_no, 0, 1, 1, PP}, */", "attribute_hidden FUNTAB R_FunTab[] =", "{",
   "{\"if\",\t\tdo_if,\t\t0,\t200,\t-1,\t{PP_IF,\t     PREC_FN,\t  1}},",
   "{\"{\",\t\tdo_begin,\t0,\t200,\t-1,\tPP_CURLY,\t0},",
