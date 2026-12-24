@@ -18,10 +18,9 @@ into the tables bioc-code-metrics writes for Bioconductor, named `rbase_*` (`scr
 or the analyzer's error; it is pipeline state and the data merge does not copy it.
 
 `FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
-reads. It is 0.49, R's first release: a live check with analyzer 0.5.2 read every
-package present in 0.49 (base), 1.0.0 (base, splines), 2.0.0 (12 packages) and 4.6.2 (all
-14), with no failures. Releases before `FIRST_ANALYSED` would get release rows but no
-code rows; none do today. The releases between those four were not each read.
+reads. It is 0.49, R's first release: analyzer 0.5.2 read every base package of all 146
+releases up to 4.6.2, with no failures. Releases before `FIRST_ANALYSED` would get release
+rows but no code rows; none do today.
 
 ## The daily run
 
@@ -120,12 +119,16 @@ files then, because the full database is on the release under a temporary name.
 
 An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
 `export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
-package before R 1.7) exports all its R functions, and its `n_internal` is 0. In the
-summary, `n_fns_r_exported`, `n_fns_r_not_exported` and the `loc_per_fn_exported_*`,
-`loc_per_fn_internal_*` and `npars_exported_*` columns are computed from these flags; the rest
-are the analyser's own. `n_exports`, the same in
-`rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
-NAMESPACE.
+package before R 1.7) exports all its R functions, and its `n_internal` is 0.
+
+With a NAMESPACE the flags are the analyser's own, and so are the summary columns that split the
+functions by them: `n_fns_r_exported`, `n_fns_r_not_exported`, `loc_per_fn_exported_*`,
+`loc_per_fn_internal_*` and `npars_exported_*`. This needs analyser 0.5.3 or later, because older
+ones do not know what a pattern exports. Without a NAMESPACE the analyser says that nothing is
+exported, so the pipeline sets the flags and these columns.
+
+`n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, counts the names in
+`export()` and the functions an `exportPattern()` matches. It is NA without a NAMESPACE.
 
 Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
 package's previous analysed one:

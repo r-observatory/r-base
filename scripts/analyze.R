@@ -98,16 +98,13 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
   hit
 }
 
-# EXPORT_SPLIT_COLS from the R function rows, computed as rpkg-analyzer does:
-# NA for a mean or median of no functions.
-.export_splits <- function(exported, loc, n_params) {
-  avg <- function(x) if (length(x)) sum(x) / length(x) else NA_real_
+# EXPORT_SPLIT_COLS for a package that exports all its R functions, computed as rpkg-analyzer
+# does. It has no internal function, so the mean and median of those are NA.
+.all_exported_splits <- function(loc, n_params) {
+  avg <- function(x) sum(x) / length(x)
   mid <- function(x) as.numeric(stats::median(x))
-  stats::setNames(list(
-    sum(exported), sum(!exported),
-    avg(loc[exported]), mid(loc[exported]),
-    avg(loc[!exported]), mid(loc[!exported]),
-    avg(n_params[exported]), mid(n_params[exported])), EXPORT_SPLIT_COLS)
+  stats::setNames(list(length(loc), 0L, avg(loc), mid(loc), NA_real_, NA_real_,
+                       avg(n_params), mid(n_params)), EXPORT_SPLIT_COLS)
 }
 
 # The summary columns that count help pages.
@@ -145,17 +142,16 @@ HELP_COLS <- c("n_help_topics", "n_help_topics_data", "n_help_topics_internal", 
   } else {
     .empty_functions_df()
   }
-  # The analyzer marks an R function exported only when export() lists its name.
+  # Without a NAMESPACE R exports every function, and the analyzer says that none is.
   declared <- .declared_exports(dir)
   r <- functions$lang %in% "r"
-  matched <- r & .matches_any(functions$name, declared$patterns)
-  functions$exported[r] <- is.null(declared) | functions$name[r] %in% declared$names | matched[r]
-  if (any(r)) {
-    summary[EXPORT_SPLIT_COLS] <- .export_splits(functions$exported[r], functions$loc[r],
-                                                 functions$n_params[r])
+  if (is.null(declared)) {
+    functions$exported[r] <- TRUE
+    if (any(r)) {
+      summary[EXPORT_SPLIT_COLS] <- .all_exported_splits(functions$loc[r], functions$n_params[r])
+    }
+    summary[["n_internal"]] <- 0L
   }
-  # With nothing hidden, no function is internal.
-  if (is.null(declared)) summary[["n_internal"]] <- 0L
   edges <- if (!is.null(eg) && nrow(eg) > 0L) {
     data.frame(package = package, version = r_version, graph = eg$graph, from = eg$from,
                to = eg$to, stringsAsFactors = FALSE)
@@ -171,14 +167,14 @@ HELP_COLS <- c("n_help_topics", "n_help_topics_data", "n_help_topics_internal", 
   }
 
   # Added and removed need the release before, which one tarball does not have.
-  # n_exports counts declared exports: the names export() lists and those a
-  # pattern matches. With no NAMESPACE nothing is declared, so it is unknown.
+  # n_exports counts declared exports: the names export() lists and the functions
+  # a pattern matches. With no NAMESPACE nothing is declared, so it is unknown.
   n_exports <- if (is.null(declared)) {
     NA_integer_
   } else {
-    length(union(declared$names, functions$name[matched]))
+    length(union(declared$names, functions$name[r & .matches_any(functions$name, declared$patterns)]))
   }
-  # The summary's count is the analyzer's, which misses some matches: keep one.
+  # The analyzer also counts what a pattern matches that is no function: keep one count.
   summary[["n_exports"]] <- as.integer(n_exports)
   api <- data.frame(package = package, version = r_version, exports_added = NA_character_,
                     exports_removed = NA_character_, n_exports = as.integer(n_exports),
