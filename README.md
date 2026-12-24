@@ -134,8 +134,11 @@ itself, because the analyser's own finds every function only in a package with a
 `exportPattern()`. It is 0 without a NAMESPACE, and NA when the functions or their flags are
 unknown.
 
-`n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, counts the names in
-`export()` and the functions an `exportPattern()` matches. It is NA without a NAMESPACE.
+`n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, is the analyser's count of
+the names in `export()` and the names an `exportPattern()` matches among those the R code assigns,
+functions or not. It is the number of names in `rbase_offered`. A name counts once, and names for
+one platform count. Names that only `exportMethods()` or `exportClasses()` declares do not count:
+stats4 4.6.2 has 3, and R exports 10 more from it. It is NA without a NAMESPACE.
 
 Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
 package's previous analysed one:

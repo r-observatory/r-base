@@ -154,6 +154,27 @@ primitive_names <- function(lines) {
   sub(paste0(entry, "$"), "\\1", found, perl = TRUE)[eval %/% 10L %% 10L != 1L]
 }
 
+# What the NAMESPACE in `dir` declares: the names export() lists and the
+# exportPattern() expressions. NULL when there is no NAMESPACE, and then R
+# exports everything (base, and every package before R 1.7).
+.declared_exports <- function(dir) {
+  ns_file <- file.path(dir, "NAMESPACE")
+  if (!file.exists(ns_file)) return(NULL)
+  x <- parse_namespace(paste(readLines(ns_file, warn = FALSE), collapse = "\n"))$exports
+  pattern <- startsWith(x, "pattern:")
+  list(names = unique(x[!pattern]), patterns = sub("^pattern:", "", x[pattern]))
+}
+
+# Which of `names` any of `patterns` matches. A pattern R cannot compile matches
+# nothing.
+.matches_any <- function(names, patterns) {
+  hit <- logical(length(names))
+  for (p in patterns) {
+    hit <- hit | tryCatch(suppressWarnings(grepl(p, names)), error = function(e) FALSE)
+  }
+  hit
+}
+
 #' Read the R code of a package folder as package_dir() makes it.
 #'
 #' With a NAMESPACE a package offers the names in export(), its own or another package's,

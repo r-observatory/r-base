@@ -250,24 +250,15 @@ test_that("n_internal is unknown, not 0, when the functions or their flags are",
   expect_identical(rows_for(metrics, "export(a)")$summary$n_internal, NA_integer_)
 })
 
-test_that("n_exports counts the names in export() and the functions a pattern matches", {
-  got <- rows_for(fake_metrics(c("tkadd", "tkpack", "atk", "show", "hidden"), compiled = "tk_c"),
-                  c('export(show, "not_a_function")', 'exportPattern("^tk")'))
-  # show, not_a_function and the two matches, in both tables that count them.
-  expect_identical(got$api$n_exports, 4L)
-  expect_identical(got$summary$n_exports, 4L)
-})
-
-test_that("a pattern is the string R reads, and a name exported twice counts once", {
-  got <- rows_for(fake_metrics(c(".__C__a", ".__T__b", "x__C__")),
-                  c('exportPattern("^\\\\.__C__", "^\\\\.__T__")', "export(e)", "export(e)"))
-  expect_identical(got$api$n_exports, 3L)
-})
-
-test_that("a pattern R cannot compile is passed over in n_exports", {
-  got <- expect_silent(rows_for(fake_metrics(c("a", "tkb")),
-                                c('exportPattern("(")', 'exportPattern("^tk")')))
-  expect_identical(got$api$n_exports, 1L)
+test_that("n_exports is the analyser's count in both tables, and unknown without a NAMESPACE", {
+  metrics <- fake_metrics(c("tkadd", "hidden"), exported = "tkadd")
+  metrics$n_exports <- 138L
+  got <- rows_for(metrics, 'exportPattern("^tk")')
+  expect_identical(got$api$n_exports, 138L)
+  expect_identical(got$summary$n_exports, 138L)
+  got <- rows_for(metrics)
+  expect_identical(got$api$n_exports, NA_integer_)
+  expect_identical(got$summary$n_exports, NA_integer_)
 })
 
 test_that("the analyser knows what a pattern exports, which it does since 0.5.3", {
@@ -278,7 +269,8 @@ test_that("the analyser knows what a pattern exports, which it does since 0.5.3"
   writeLines(c("export(a, 'q')", 'exportPattern("^\\\\.T", "^tk[[:alnum:]]*($|<-)")'), file.path(dir, "NAMESPACE"))
   writeLines(c("a <- function(x) x", "q <- function() 1", ".Tcl <- function(x, y) {", "  x + y", "}",
                "tkadd <-", "  function() 1", "`tkvalue<-` <- function(x, value) x",
-               "xT <- function(z) z", "tk.x <- function() {", "  1", "  2", "}"),
+               "xT <- function(z) z", "tk.x <- function() {", "  1", "  2", "}",
+               ".TkRoot <- 'no function'", "hidden <- 'nor this'"),
              file.path(dir, "R", "code.R"))
   metrics <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND)
   got <- .package_rows(metrics, "p", "1.0", NA_character_, dir)
@@ -290,5 +282,12 @@ test_that("the analyser knows what a pattern exports, which it does since 0.5.3"
   expect_equal(s$loc_per_fn_internal_median, 2.5)
   expect_equal(s$npars_exported_mean, 1)
   expect_identical(s$n_internal, 2L)
-  expect_identical(s$n_exports, 5L)
+  # .TkRoot is exported too, as R exports every name a pattern matches.
+  expect_identical(s$n_exports, 6L)
+  expect_identical(s$n_exports, length(read_r_code(dir, "p")$offered))
+  # The same figures when the names are listed, one of them twice.
+  writeLines(c("export(a, q, .Tcl, tkadd, 'tkvalue<-')", "export(.TkRoot, a)"), file.path(dir, "NAMESPACE"))
+  listed <- .package_rows(analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND), "p", "1.0", NA_character_, dir)
+  same <- c(EXPORT_SPLIT_COLS, "n_internal", "n_exports")
+  expect_equal(listed$summary[same], s[same])
 })
