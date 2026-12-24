@@ -71,6 +71,18 @@ gh workflow run update.yml --repo r-observatory/r-base -f reread="4.6.2, 4.5.0"
 That run reads them whatever the budget of 40, and replaces everything stored for each one it
 reads.
 
+With a new analyser, this lists the releases that an older one read, ready for `reread`. The version
+in it is the one `update.yml` pins:
+
+```
+gh release download current --repo r-observatory/r-base --pattern r-base.db
+sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.3'"
+```
+
+The manifest does not show this: `complete` counts a release as read, whichever version read it. A
+release the analyser failed on as a whole has no version, so it is not in the list;
+`analyser_failures` names it.
+
 A re-read succeeds, or the run publishes nothing. When a release in `reread` cannot be
 downloaded, or the analyser fails on one that has code stored, on the whole of it or on one
 package, its stored rows are left alone. The same goes for a release in which a dataset kept as an
