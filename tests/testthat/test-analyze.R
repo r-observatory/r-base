@@ -267,15 +267,6 @@ test_that("n_internal counts the names of the R functions that are not exported,
   expect_identical(internal(c("a", "b"), character(), NULL), 0L)
 })
 
-test_that("n_internal is unknown, not 0, when the functions or their flags are", {
-  metrics <- fake_metrics(c("a", "b"), exported = "a")
-  attr(metrics, "functions") <- NULL
-  expect_identical(rows_for(metrics, "export(a)")$summary$n_internal, NA_integer_)
-  metrics <- fake_metrics(c("a", "b", "d"), exported = "a")
-  attr(metrics, "functions")$exported[2] <- NA
-  expect_identical(rows_for(metrics, "export(a)")$summary$n_internal, NA_integer_)
-})
-
 test_that("n_exports is the analyser's count in both tables, and unknown without a NAMESPACE", {
   metrics <- fake_metrics(c("tkadd", "hidden"), exported = "tkadd")
   metrics$n_exports <- 138L

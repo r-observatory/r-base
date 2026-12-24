@@ -129,10 +129,10 @@ exported, so the pipeline sets the flags and these columns.
 
 `n_internal` counts the names of the R functions in `rbase_functions` that are not exported. A
 name counts once, also when each platform has its own definition. A function that the code puts in
-a list has a row too (`aspell_filter_db$Rd` in utils), so it counts. The pipeline makes this count
-itself, because the analyser's own finds every function only in a package with an
-`exportPattern()`. It is 0 without a NAMESPACE, and NA when the functions or their flags are
-unknown.
+a list has a row too (`aspell_filter_db$Rd` in utils), so it counts. A function that gets several
+names at once (`a <- b <- function(x) x`) has no row, so none of its names counts. The pipeline
+makes this count itself, because the analyser's own finds every function only in a package with an
+`exportPattern()`. It is 0 without a NAMESPACE.
 
 `n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, is the analyser's count of
 the names in `export()` and the names an `exportPattern()` matches among those the R code assigns,

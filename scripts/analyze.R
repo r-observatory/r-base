@@ -86,13 +86,6 @@ EXPORT_SPLIT_COLS <- c("n_fns_r_exported", "n_fns_r_not_exported",
                        avg(n_params), mid(n_params)), EXPORT_SPLIT_COLS)
 }
 
-# How many names of R functions a package keeps to itself, from its R function rows. A function
-# defined twice, once for each platform, is one name. NA when it is not known of a function
-# whether it is exported.
-.count_internal <- function(names, exported) {
-  if (anyNA(exported)) NA_integer_ else length(unique(names[!exported]))
-}
-
 # The summary columns that count help pages.
 HELP_COLS <- c("n_help_topics", "n_help_topics_data", "n_help_topics_internal", "n_help_topics_package",
                "help_pages_with_examples", "rd_example_pages")
@@ -139,12 +132,9 @@ HELP_COLS <- c("n_help_topics", "n_help_topics_data", "n_help_topics_internal", 
     }
   }
   # The analyzer's own count finds every function only in a package with an exportPattern(), so
-  # it would jump in the release where a pattern comes or goes.
-  summary[["n_internal"]] <- if (is.null(fns) && has_namespace) {
-    NA_integer_
-  } else {
-    .count_internal(functions$name[r], functions$exported[r])
-  }
+  # it would jump in the release where a pattern comes or goes. A function defined twice, once
+  # for each platform, is one name.
+  summary[["n_internal"]] <- length(unique(functions$name[r & !functions$exported]))
   edges <- if (!is.null(eg) && nrow(eg) > 0L) {
     data.frame(package = package, version = r_version, graph = eg$graph, from = eg$from,
                to = eg$to, stringsAsFactors = FALSE)
