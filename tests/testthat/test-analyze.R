@@ -173,8 +173,34 @@ test_that("a package whose R code the analyser did not see has failed, and is no
   expect_match(outcome("a <- function( {", '"loc_r":1')$outcome, "^stats: could not read R/a.R: ")
 })
 
-# What rpkg-analyzer returns for a package: R functions flagged only by export(),
-# compiled ones unflagged, and the summary columns split on that flag.
+test_that("a package with a pattern the analyser cannot read has failed, and its pattern is named", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  read <- function(...) {
+    tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("stats", "utils"),
+                         r_code = list(stats = c("ttb <- function(x) x", "hid <- function() 1"),
+                                       utils = "b <- function() 1"),
+                         namespace = list(stats = c(...), utils = "export(b)"))
+    analyze_release(tb, "4.6.2")
+  }
+  got <- read("export(hid)", 'exportPattern("\\\\btt")')
+  expect_identical(got$read_state$outcome,
+                   'stats: rpkg-analyzer cannot say what the NAMESPACE exports, with exportPattern("\\\\btt")')
+  for (table in c("summary", "functions", "api", "offered")) {
+    expect_identical(unique(got[[table]]$package), "utils", label = table)
+  }
+  # The analyser does not say which of several patterns it could not read.
+  expect_match(read('exportPattern("^a", "^(t)\\\\1")')$read_state$outcome, 'exportPattern("^a", "^(t)\\\\1")', fixed = TRUE)
+  # R takes "" for a pattern, and the pipeline does not list it.
+  expect_identical(read('exportPattern("")')$read_state$outcome,
+                   "stats: rpkg-analyzer cannot say what the NAMESPACE exports")
+  # When export() lists every name the code defines, the pattern leaves nothing open.
+  got <- read("export(hid, ttb)", 'exportPattern("\\\\btt")')
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$api$n_exports[got$api$package == "stats"], 2L)
+})
+
+# What rpkg-analyzer returns for a package: R functions flagged as exported or not, compiled
+# ones unflagged, and the summary columns split on that flag.
 fake_metrics <- function(names, exported = character(), loc = seq_along(names),
                          n_params = seq_along(names) - 1L, compiled = character()) {
   n <- length(names)
@@ -184,7 +210,7 @@ fake_metrics <- function(names, exported = character(), loc = seq_along(names),
                     line = rep(1L, n + m), loc = c(as.integer(loc), rep(7L, m)),
                     n_params = c(as.integer(n_params), rep(NA_integer_, m)),
                     cyclocomp = c(rep(1L, n), rep(NA_integer_, m)), stringsAsFactors = FALSE)
-  structure(list(analyzer_version = "0.5.2", n_fns_r = n, n_fns_r_exported = sum(names %in% exported),
+  structure(list(analyzer_version = "0.5.3", n_fns_r = n, n_fns_r_exported = sum(names %in% exported),
                  n_fns_r_not_exported = sum(!names %in% exported), n_internal = n,
                  n_exports = NA),
             functions = fns)
@@ -200,77 +226,85 @@ rows_for <- function(metrics, namespace = NULL) {
 exported_names <- function(rows) rows$functions$name[rows$functions$exported %in% TRUE]
 
 test_that("a package with no NAMESPACE exports every R function, and compiled ones stay NA", {
-  got <- rows_for(fake_metrics(c("a", ".b", "c"), compiled = "do_a"))
+  got <- rows_for(fake_metrics(c("a", ".b", "c"), loc = c(1, 2, 9), n_params = c(0, 1, 5), compiled = "do_a"))
   expect_identical(got$functions$exported, c(TRUE, TRUE, TRUE, NA))
-  expect_identical(got$summary$n_fns_r_exported, 3L)
-  expect_identical(got$summary$n_fns_r_not_exported, 0L)
-  expect_identical(got$summary$n_internal, 0L)
+  s <- got$summary
+  expect_identical(s$n_fns_r_exported, 3L)
+  expect_identical(s$n_fns_r_not_exported, 0L)
+  expect_identical(s$loc_per_fn_exported_mean, 4)
+  expect_identical(s$loc_per_fn_exported_median, 2)
+  expect_identical(s$loc_per_fn_internal_mean, NA_real_)
+  expect_identical(s$loc_per_fn_internal_median, NA_real_)
+  expect_identical(s$npars_exported_mean, 2)
+  expect_identical(s$npars_exported_median, 1)
+  expect_identical(s$n_internal, 0L)
+  expect_identical(s$n_exports, NA_integer_)
+  expect_identical(got$api$n_exports, NA_integer_)
+})
+
+test_that("with a NAMESPACE the flags and the figures split by them are the analyser's own", {
+  # Figures no rule would give, so that a figure worked out here again would show.
+  metrics <- fake_metrics(c("a", "tk1", "b"), exported = "b", compiled = "do_a")
+  metrics[EXPORT_SPLIT_COLS] <- as.list(101:108)
+  got <- rows_for(metrics, c("export(a)", 'exportPattern("^tk")'))
+  expect_identical(got$functions$exported, c(FALSE, FALSE, TRUE, NA))
+  expect_identical(got$summary[EXPORT_SPLIT_COLS], stats::setNames(as.list(101:108), EXPORT_SPLIT_COLS))
+})
+
+test_that("n_internal counts the names of the R functions that are not exported, pattern or not", {
+  # 99 stands for the analyser's own count, which is made in two ways.
+  internal <- function(names, exported, namespace) {
+    metrics <- fake_metrics(names, exported = exported, compiled = "do_a")
+    metrics$n_internal <- 99L
+    rows_for(metrics, namespace)$summary$n_internal
+  }
+  # b is defined twice, once for each platform, and is one name.
+  for (namespace in c("export(a)", 'exportPattern("^a")')) {
+    expect_identical(internal(c("a", "b", "b", "d"), "a", namespace), 2L)
+    expect_identical(internal("a", "a", namespace), 0L)
+    expect_identical(internal(character(), character(), namespace), 0L)
+  }
+  expect_identical(internal(c("a", "b"), character(), NULL), 0L)
+})
+
+test_that("n_exports is the analyser's count in both tables, and unknown without a NAMESPACE", {
+  metrics <- fake_metrics(c("tkadd", "hidden"), exported = "tkadd")
+  metrics$n_exports <- 138L
+  got <- rows_for(metrics, 'exportPattern("^tk")')
+  expect_identical(got$api$n_exports, 138L)
+  expect_identical(got$summary$n_exports, 138L)
+  got <- rows_for(metrics)
   expect_identical(got$api$n_exports, NA_integer_)
   expect_identical(got$summary$n_exports, NA_integer_)
 })
 
-test_that("exportPattern() exports the names it matches, together with export()", {
-  got <- rows_for(fake_metrics(c("tkadd", "tkpack", "atk", "show", "hidden"), exported = "show",
-                               compiled = "tk_c"),
-                  c('export(show, "not_a_function")', 'exportPattern("^tk")'))
-  expect_identical(exported_names(got), c("tkadd", "tkpack", "show"))
-  expect_identical(got$functions$exported[got$functions$lang == "c"], NA)
-  # show, not_a_function and the two matches, in both tables that count them.
-  expect_identical(got$api$n_exports, 4L)
-  expect_identical(got$summary$n_exports, 4L)
-})
-
-test_that("a pattern is the string R reads, and a name exported twice counts once", {
-  got <- rows_for(fake_metrics(c(".__C__a", ".__T__b", "x__C__")),
-                  c('exportPattern("^\\\\.__C__", "^\\\\.__T__")', "export(e)", "export(e)"))
-  expect_identical(exported_names(got), c(".__C__a", ".__T__b"))
-  expect_identical(got$api$n_exports, 3L)
-})
-
-test_that("a pattern R cannot compile is passed over", {
-  got <- expect_silent(rows_for(fake_metrics(c("a", "tkb")),
-                                c('exportPattern("(")', 'exportPattern("^tk")')))
-  expect_identical(exported_names(got), "tkb")
-  expect_identical(got$api$n_exports, 1L)
-})
-
-test_that("the summary's exported and internal figures match the function rows", {
-  got <- rows_for(fake_metrics(c("a", "tk1", "tk2", "b", "c"), loc = c(1, 2, 3, 10, 40),
-                               n_params = c(0, 1, 4, 2, 2)),
-                  'exportPattern("^tk")')
-  s <- got$summary
-  expect_identical(s$n_fns_r_exported, 2L)
-  expect_identical(s$n_fns_r_not_exported, 3L)
-  expect_identical(s$loc_per_fn_exported_mean, 2.5)
-  expect_identical(s$loc_per_fn_exported_median, 2.5)
-  expect_identical(s$loc_per_fn_internal_mean, 17)
-  expect_identical(s$loc_per_fn_internal_median, 10)
-  expect_identical(s$npars_exported_mean, 2.5)
-  expect_identical(s$npars_exported_median, 2.5)
-
-  none <- rows_for(fake_metrics("a"), character())$summary
-  expect_identical(none$loc_per_fn_exported_mean, NA_real_)
-  expect_identical(none$npars_exported_median, NA_real_)
-  all <- rows_for(fake_metrics("a"))$summary
-  expect_identical(all$loc_per_fn_internal_mean, NA_real_)
-  expect_identical(all$loc_per_fn_internal_median, NA_real_)
-})
-
-test_that("where the flags do not change, the figures are the analyser's own", {
+test_that("the analyser knows what a pattern exports, which it does since 0.5.3", {
   skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
   dir <- withr::local_tempdir()
   dir.create(file.path(dir, "R"))
   writeLines(c("Package: p", "Version: 1.0"), file.path(dir, "DESCRIPTION"))
-  writeLines("export(a, b)", file.path(dir, "NAMESPACE"))
-  writeLines(c("a <- function(x) x", "b <- function(x, y) {", "  x + y", "}",
-               "d <- function() {", "  1", "  2", "}", "e <- function(z) z"),
+  writeLines(c("export(a, 'q')", 'exportPattern("^\\\\.T", "^tk[[:alnum:]]*($|<-)")'), file.path(dir, "NAMESPACE"))
+  writeLines(c("a <- function(x) x", "q <- function() 1", ".Tcl <- function(x, y) {", "  x + y", "}",
+               "tkadd <-", "  function() 1", "`tkvalue<-` <- function(x, value) x",
+               "xT <- function(z) z", "tk.x <- function() {", "  1", "  2", "}",
+               ".TkRoot <- 'no function'", "hidden <- 'nor this'"),
              file.path(dir, "R", "code.R"))
   metrics <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND)
   got <- .package_rows(metrics, "p", "1.0", NA_character_, dir)
-  expect_identical(exported_names(got), c("a", "b"))
-  for (col in EXPORT_SPLIT_COLS) {
-    expect_equal(got$summary[[col]], metrics[[col]], info = col)
-  }
-  expect_identical(got$api$n_exports, as.integer(metrics$n_exports))
-  expect_identical(got$summary$n_exports, got$api$n_exports)
+  expect_identical(exported_names(got), c("a", "q", ".Tcl", "tkadd", "tkvalue<-"))
+  s <- got$summary
+  expect_identical(s$n_fns_r_exported, 5L)
+  expect_identical(s$n_fns_r_not_exported, 2L)
+  expect_equal(s$loc_per_fn_exported_mean, 7 / 5)
+  expect_equal(s$loc_per_fn_internal_median, 2.5)
+  expect_equal(s$npars_exported_mean, 1)
+  expect_identical(s$n_internal, 2L)
+  # .TkRoot is exported too, as R exports every name a pattern matches.
+  expect_identical(s$n_exports, 6L)
+  expect_identical(s$n_exports, length(read_r_code(dir, "p")$offered))
+  # The same figures when the names are listed, one of them twice.
+  writeLines(c("export(a, q, .Tcl, tkadd, 'tkvalue<-')", "export(.TkRoot, a)"), file.path(dir, "NAMESPACE"))
+  listed <- .package_rows(analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND), "p", "1.0", NA_character_, dir)
+  same <- c(EXPORT_SPLIT_COLS, "n_internal", "n_exports")
+  expect_equal(listed$summary[same], s[same])
 })

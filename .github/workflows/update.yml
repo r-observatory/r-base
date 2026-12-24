@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RPKG_ANALYZER_VERSION: v0.5.2
+  RPKG_ANALYZER_VERSION: v0.5.3
 
 jobs:
   # GitHub has been starting schedules many hours late, so the observe.rstats.dev

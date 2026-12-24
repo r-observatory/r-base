@@ -18,10 +18,9 @@ into the tables bioc-code-metrics writes for Bioconductor, named `rbase_*` (`scr
 or the analyzer's error; it is pipeline state and the data merge does not copy it.
 
 `FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
-reads. It is 0.49, R's first release: a live check with analyzer 0.5.2 read every
-package present in 0.49 (base), 1.0.0 (base, splines), 2.0.0 (12 packages) and 4.6.2 (all
-14), with no failures. Releases before `FIRST_ANALYSED` would get release rows but no
-code rows; none do today. The releases between those four were not each read.
+reads. It is 0.49, R's first release: analyzer 0.5.2 read every base package of all 146
+releases up to 4.6.2, with no failures. Releases before `FIRST_ANALYSED` would get release
+rows but no code rows; none do today.
 
 ## The daily run
 
@@ -72,6 +71,18 @@ gh workflow run update.yml --repo r-observatory/r-base -f reread="4.6.2, 4.5.0"
 That run reads them whatever the budget of 40, and replaces everything stored for each one it
 reads.
 
+With a new analyser, this lists the releases that an older one read, ready for `reread`. The version
+in it is the one `update.yml` pins:
+
+```
+gh release download current --repo r-observatory/r-base --pattern r-base.db
+sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.3'"
+```
+
+The manifest does not show this: `complete` counts a release as read, whichever version read it. A
+release the analyser failed on as a whole has no version, so it is not in the list;
+`analyser_failures` names it.
+
 A re-read succeeds, or the run publishes nothing. When a release in `reread` cannot be
 downloaded, or the analyser fails on one that has code stored, on the whole of it or on one
 package, its stored rows are left alone. The same goes for a release in which a dataset kept as an
@@ -120,12 +131,31 @@ files then, because the full database is on the release under a temporary name.
 
 An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
 `export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
-package before R 1.7) exports all its R functions, and its `n_internal` is 0. In the
-summary, `n_fns_r_exported`, `n_fns_r_not_exported` and the `loc_per_fn_exported_*`,
-`loc_per_fn_internal_*` and `npars_exported_*` columns are computed from these flags; the rest
-are the analyser's own. `n_exports`, the same in
-`rbase_api_history` and `rbase_code_summary`, counts declared exports, so it is NA without a
-NAMESPACE.
+package before R 1.7) exports all its R functions.
+
+With a NAMESPACE the flags are the analyser's own, and so are the summary columns that split the
+functions by them: `n_fns_r_exported`, `n_fns_r_not_exported`, `loc_per_fn_exported_*`,
+`loc_per_fn_internal_*` and `npars_exported_*`. This needs analyser 0.5.3 or later, because older
+ones do not know what a pattern exports. Without a NAMESPACE the analyser says that nothing is
+exported, so the pipeline sets the flags and these columns.
+
+`n_internal` counts the names of the R functions in `rbase_functions` that are not exported. A
+name counts once, also when each platform has its own definition. A function that the code puts in
+a list has a row too (`aspell_filter_db$Rd` in utils), so it counts. A function that gets several
+names at once (`a <- b <- function(x) x`) has no row, so none of its names counts. The pipeline
+makes this count itself, because the analyser's own finds every function only in a package with an
+`exportPattern()`. It is 0 without a NAMESPACE.
+
+`n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, is the analyser's count of
+the names in `export()` and the names an `exportPattern()` matches among those the R code assigns,
+functions or not. It is the number of names in `rbase_offered`. A name counts once, and names for
+one platform count. Names that only `exportMethods()` or `exportClasses()` declares do not count:
+stats4 4.6.2 has 3, and R exports 10 more from it.
+
+`n_exports` is NA without a NAMESPACE, and only then. When the analyser cannot read an
+`exportPattern()` (a back reference, `\b`), it may not be able to say what the package exports. The
+package then fails for that release: nothing of it is stored, and `analyser_failures` names it and
+its patterns.
 
 Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
 package's previous analysed one:

@@ -115,6 +115,13 @@ test_that("with a NAMESPACE a package offers what it exports, its own or not", {
   expect_identical(read_r_code(dir, "tcltk")$offered, c("dist", "show", "tk_colours", "tkadd"))
 })
 
+test_that("a pattern is the string R reads, one R cannot compile is passed over, and a name counts once", {
+  offered <- function(...) read_r_code(package_folder(c(".__C__a <- 1", ".__T__b <- 2", "x__C__ <- 3"), c(...)), "methods")$offered
+  expect_identical(offered('exportPattern("^\\\\.__C__", "^\\\\.__T__")', "export(e, .__C__a)", "export(e)"),
+                   c(".__C__a", ".__T__b", "e"))
+  expect_identical(expect_silent(offered('exportPattern("(")', 'exportPattern("^x")')), "x__C__")
+})
+
 test_that("R code that cannot be read names its file", {
   expect_error(read_r_code(package_folder("a <- function( {"), "stats"), "R/code.R")
 })

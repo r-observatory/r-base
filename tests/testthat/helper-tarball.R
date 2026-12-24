@@ -10,7 +10,7 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
                            unversioned = character(), latin1 = FALSE, common_lines = NULL,
-                           r_code = list()) {
+                           r_code = list(), namespace = list()) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -27,6 +27,11 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
   for (p in names(r_code)) {
     dir.create(file.path(lib, p, "R"), recursive = TRUE, showWarnings = FALSE)
     writeLines(r_code[[p]], file.path(lib, p, "R", "code.R"))
+  }
+  for (p in names(namespace)) writeLines(namespace[[p]], file.path(lib, p, "NAMESPACE"))
+  if ("base" %in% packages) {
+    dir.create(file.path(top, "src", "main"))
+    writeLines(TINY_NAMES_C, file.path(top, "src", "main", "names.c"))
   }
   for (p in bare) {
     dir.create(file.path(lib, p), recursive = TRUE)
