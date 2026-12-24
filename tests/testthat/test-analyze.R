@@ -220,11 +220,34 @@ test_that("with a NAMESPACE the flags and the figures split by them are the anal
   # Figures no rule would give, so that a figure worked out here again would show.
   metrics <- fake_metrics(c("a", "tk1", "b"), exported = "b", compiled = "do_a")
   metrics[EXPORT_SPLIT_COLS] <- as.list(101:108)
-  metrics$n_internal <- 109L
   got <- rows_for(metrics, c("export(a)", 'exportPattern("^tk")'))
   expect_identical(got$functions$exported, c(FALSE, FALSE, TRUE, NA))
   expect_identical(got$summary[EXPORT_SPLIT_COLS], stats::setNames(as.list(101:108), EXPORT_SPLIT_COLS))
-  expect_identical(got$summary$n_internal, 109L)
+})
+
+test_that("n_internal counts the names of the R functions that are not exported, pattern or not", {
+  # 99 stands for the analyser's own count, which is made in two ways.
+  internal <- function(names, exported, namespace) {
+    metrics <- fake_metrics(names, exported = exported, compiled = "do_a")
+    metrics$n_internal <- 99L
+    rows_for(metrics, namespace)$summary$n_internal
+  }
+  # b is defined twice, once for each platform, and is one name.
+  for (namespace in c("export(a)", 'exportPattern("^a")')) {
+    expect_identical(internal(c("a", "b", "b", "d"), "a", namespace), 2L)
+    expect_identical(internal("a", "a", namespace), 0L)
+    expect_identical(internal(character(), character(), namespace), 0L)
+  }
+  expect_identical(internal(c("a", "b"), character(), NULL), 0L)
+})
+
+test_that("n_internal is unknown, not 0, when the functions or their flags are", {
+  metrics <- fake_metrics(c("a", "b"), exported = "a")
+  attr(metrics, "functions") <- NULL
+  expect_identical(rows_for(metrics, "export(a)")$summary$n_internal, NA_integer_)
+  metrics <- fake_metrics(c("a", "b", "d"), exported = "a")
+  attr(metrics, "functions")$exported[2] <- NA
+  expect_identical(rows_for(metrics, "export(a)")$summary$n_internal, NA_integer_)
 })
 
 test_that("n_exports counts the names in export() and the functions a pattern matches", {

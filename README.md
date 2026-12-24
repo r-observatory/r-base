@@ -119,13 +119,20 @@ files then, because the full database is on the release under a temporary name.
 
 An R function is `exported` in `rbase_functions` when the package's NAMESPACE lists it in
 `export()` or an `exportPattern()` matches it. A package with no NAMESPACE (base, and every
-package before R 1.7) exports all its R functions, and its `n_internal` is 0.
+package before R 1.7) exports all its R functions.
 
 With a NAMESPACE the flags are the analyser's own, and so are the summary columns that split the
 functions by them: `n_fns_r_exported`, `n_fns_r_not_exported`, `loc_per_fn_exported_*`,
 `loc_per_fn_internal_*` and `npars_exported_*`. This needs analyser 0.5.3 or later, because older
 ones do not know what a pattern exports. Without a NAMESPACE the analyser says that nothing is
 exported, so the pipeline sets the flags and these columns.
+
+`n_internal` counts the names of the R functions in `rbase_functions` that are not exported. A
+name counts once, also when each platform has its own definition. A function that the code puts in
+a list has a row too (`aspell_filter_db$Rd` in utils), so it counts. The pipeline makes this count
+itself, because the analyser's own finds every function only in a package with an
+`exportPattern()`. It is 0 without a NAMESPACE, and NA when the functions or their flags are
+unknown.
 
 `n_exports`, the same in `rbase_api_history` and `rbase_code_summary`, counts the names in
 `export()` and the functions an `exportPattern()` matches. It is NA without a NAMESPACE.
