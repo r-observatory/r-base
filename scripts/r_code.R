@@ -180,8 +180,9 @@ primitive_names <- function(lines) {
 #' With a NAMESPACE a package offers the names in export(), its own or another package's,
 #' and those of its own that an exportPattern() matches. Without one it offers every name
 #' it assigns, and base also R's primitives.
-#' @return list(offered, lines, functions): the names, sorted; whether there is any code,
-#'   comments aside; and whether it holds a function the analyser should find.
+#' @return list(offered, lines, functions, patterns): the names, sorted; whether there is any
+#'   code, comments aside; whether it holds a function the analyser should find; and the
+#'   exportPattern() expressions, NULL without a NAMESPACE.
 read_r_code <- function(dir, package) {
   files <- sort(grep(R_FILE, list.files(file.path(dir, "R"), recursive = TRUE), value = TRUE), method = "radix")
   code <- lapply(file.path("R", files), function(file) {
@@ -202,7 +203,7 @@ read_r_code <- function(dir, package) {
     names
   }
   list(offered = sort(unique(offered), method = "radix"), lines = length(code) > 0L,
-       functions = defines_function(code))
+       functions = defines_function(code), patterns = declared$patterns)
 }
 
 # Stop when the analyser did not see a package's R code: its zeros would read as facts.
@@ -213,4 +214,14 @@ check_r_code_seen <- function(metrics, code) {
   if (code$functions && !any(attr(metrics, "functions")$lang %in% "r")) {
     stop("rpkg-analyzer found no function in its R code", call. = FALSE)
   }
+}
+
+# Stop when the analyser cannot say what a package with a NAMESPACE exports. It gives no number
+# when it cannot read a pattern (a back reference, \b), and no number means no NAMESPACE.
+check_exports_known <- function(metrics, code) {
+  if (is.null(code$patterns) || !is.na(metrics$n_exports %||% NA)) return(invisible())
+  patterns <- if (length(code$patterns)) {
+    sprintf(", with exportPattern(%s)", paste(encodeString(code$patterns, quote = '"'), collapse = ", "))
+  }
+  stop("rpkg-analyzer cannot say what the NAMESPACE exports", patterns, call. = FALSE)
 }

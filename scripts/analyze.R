@@ -224,6 +224,7 @@ analyze_release <- function(tarball_path, r_version, released = NA_character_) {
       code <- read_r_code(dir, package)
       m <- analyze_with_binary(dir, kind = ANALYZER_INPUT_KIND, protect = TRUE, limit = limit)
       check_r_code_seen(m, code)
+      check_exports_known(m, code)
       scripts <- measure_data_scripts(attr(m, "datasets"), dir, limit = limit)
       attr(m, "datasets") <- scripts$datasets
       m

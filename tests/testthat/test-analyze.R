@@ -173,6 +173,32 @@ test_that("a package whose R code the analyser did not see has failed, and is no
   expect_match(outcome("a <- function( {", '"loc_r":1')$outcome, "^stats: could not read R/a.R: ")
 })
 
+test_that("a package with a pattern the analyser cannot read has failed, and its pattern is named", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  read <- function(...) {
+    tb <- make_r_tarball(withr::local_tempdir(), "4.6.2", c("stats", "utils"),
+                         r_code = list(stats = c("ttb <- function(x) x", "hid <- function() 1"),
+                                       utils = "b <- function() 1"),
+                         namespace = list(stats = c(...), utils = "export(b)"))
+    analyze_release(tb, "4.6.2")
+  }
+  got <- read("export(hid)", 'exportPattern("\\\\btt")')
+  expect_identical(got$read_state$outcome,
+                   'stats: rpkg-analyzer cannot say what the NAMESPACE exports, with exportPattern("\\\\btt")')
+  for (table in c("summary", "functions", "api", "offered")) {
+    expect_identical(unique(got[[table]]$package), "utils", label = table)
+  }
+  # The analyser does not say which of several patterns it could not read.
+  expect_match(read('exportPattern("^a", "^(t)\\\\1")')$read_state$outcome, 'exportPattern("^a", "^(t)\\\\1")', fixed = TRUE)
+  # R takes "" for a pattern, and the pipeline does not list it.
+  expect_identical(read('exportPattern("")')$read_state$outcome,
+                   "stats: rpkg-analyzer cannot say what the NAMESPACE exports")
+  # When export() lists every name the code defines, the pattern leaves nothing open.
+  got <- read("export(hid, ttb)", 'exportPattern("\\\\btt")')
+  expect_identical(got$read_state$outcome, "ok")
+  expect_identical(got$api$n_exports[got$api$package == "stats"], 2L)
+})
+
 # What rpkg-analyzer returns for a package: R functions flagged as exported or not, compiled
 # ones unflagged, and the summary columns split on that flag.
 fake_metrics <- function(names, exported = character(), loc = seq_along(names),

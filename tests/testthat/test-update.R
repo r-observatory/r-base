@@ -259,6 +259,31 @@ test_that("a release the analyser failed on is a gap, for the packages it failed
   expect_identical(added("stats", without = list("4.6.0" = "stats"), analyzer_fails = "4.6.0"), '["c"]')
 })
 
+test_that("a release whose exports the analyser cannot tell is a gap, and no list says that none changed", {
+  skip_if(!nzchar(Sys.getenv("RPKG_ANALYZER_BIN")))
+  code <- c("4.6.2" = "ttb <- function(x) x", "4.7.0" = "ttb <- function(x) x",
+            "4.7.1" = "ttc <- function(x) x", "4.7.2" = "ttc <- function(x) x")
+  pattern <- ifelse(names(code) %in% c("4.7.0", "4.7.1"), 'exportPattern("\\\\btt")', 'exportPattern("^tt")')
+  names(pattern) <- names(code)
+  dir <- withr::local_tempdir()
+  io <- fake_io(releases = names(code))
+  io$analyzer <- analyze_release
+  io$download <- function(file) {
+    v <- sub("^R-(.*)\\.tar\\.gz$", "\\1", file)
+    make_r_tarball(dir, v, c("base", "stats"), r_code = list(stats = code[[v]]),
+                   namespace = list(stats = pattern[[v]]))
+  }
+  out <- withr::local_tempdir()
+  run_update(io, out)
+  expect_identical(query(out, "SELECT version, n_exports, exports_added, exports_removed
+                               FROM rbase_api_history WHERE package = 'stats' ORDER BY version"),
+                   data.frame(version = c("4.6.2", "4.7.2"), n_exports = c(1L, 1L),
+                              exports_added = NA_character_, exports_removed = NA_character_))
+  failures <- jsonlite::fromJSON(file.path(out, "manifest.json"))$analyser_failures
+  expect_identical(failures$r_version, c("4.7.0", "4.7.1"))
+  expect_match(failures$outcome, '^stats: .*exportPattern\\("\\\\\\\\btt"\\)$')
+})
+
 test_that("a download is tried three times, with a wait between", {
   out <- withr::local_tempdir()
   io <- fake_io(releases = c("4.5.0", "4.6.0"), flaky = c("4.5.0" = 2L))

@@ -138,7 +138,12 @@ unknown.
 the names in `export()` and the names an `exportPattern()` matches among those the R code assigns,
 functions or not. It is the number of names in `rbase_offered`. A name counts once, and names for
 one platform count. Names that only `exportMethods()` or `exportClasses()` declares do not count:
-stats4 4.6.2 has 3, and R exports 10 more from it. It is NA without a NAMESPACE.
+stats4 4.6.2 has 3, and R exports 10 more from it.
+
+`n_exports` is NA without a NAMESPACE, and only then. When the analyser cannot read an
+`exportPattern()` (a back reference, `\b`), it may not be able to say what the package exports. The
+package then fails for that release: nothing of it is stored, and `analyser_failures` names it and
+its patterns.
 
 Per package, `rbase_api_history.exports_added` and `exports_removed` compare a release with the
 package's previous analysed one:
