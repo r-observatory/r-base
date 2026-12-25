@@ -106,10 +106,6 @@ to read. There are no dated copies. To see how fresh the data is, read
 [manifest.json](https://github.com/r-observatory/r-base/releases/download/current/manifest.json):
 `last_checked` is the last run and `generated_at` the last time the data changed.
 
-## License
-
-This repository is proprietary. Copyright (c) 2026 HJJB, LLC. All rights reserved; see [LICENSE](LICENSE).
-
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.
