@@ -6,6 +6,110 @@ to R's sources, and the code of R's own packages. It publishes them as
 `r-base.db` on the rolling `current` release of this repository, which the
 R Observatory data merge reads.
 
+The releases come from the source tarballs on CRAN, from R 0.49 (April 1997) on. The
+commits come from [wch/r-source](https://github.com/wch/r-source), the GitHub mirror of
+R's Subversion trunk, and R Core from the file `doc/AUTHORS` there.
+
+## Get the data
+
+`r-base.db` is about 310 MB and not compressed.
+
+```sh
+gh release download current --repo r-observatory/r-base --pattern r-base.db
+```
+
+```r
+options(timeout = 1800)  # R stops a download after 60 seconds otherwise
+download.file(
+  "https://github.com/r-observatory/r-base/releases/download/current/r-base.db",
+  "r-base.db", mode = "wb"
+)
+library(DBI)
+con <- dbConnect(RSQLite::SQLite(), "r-base.db")
+
+# Every R release, with its date, newest first
+dbGetQuery(con, "SELECT r_version, released FROM rbase_releases ORDER BY seq DESC")
+
+# What each release added to and removed from stats
+dbGetQuery(con, "
+  SELECT h.version, r.released, h.n_exports, h.exports_added, h.exports_removed
+  FROM rbase_api_history h
+  JOIN rbase_releases r ON r.r_version = h.version
+  WHERE h.package = 'stats'
+  ORDER BY r.seq DESC
+")
+dbDisconnect(con)
+```
+
+```python
+import sqlite3
+import urllib.request
+
+urllib.request.urlretrieve(
+    "https://github.com/r-observatory/r-base/releases/download/current/r-base.db",
+    "r-base.db",
+)
+con = sqlite3.connect("r-base.db")
+print(con.execute(
+    "SELECT substr(committed_at, 1, 4) AS year, COUNT(*) FROM rbase_commits GROUP BY year"
+).fetchall())
+con.close()
+```
+
+For R's own packages together with CRAN and Bioconductor, use
+[r-observatory/data](https://github.com/r-observatory/data) or the site,
+[observe.rstats.dev](https://observe.rstats.dev).
+
+## Tables
+
+| Table | One row per | Key |
+|---|---|---|
+| `rbase_releases` | R release, with its date and order (`seq`) | `r_version` |
+| `rbase_packages` | base package, as it is in the newest release | `name` |
+| `rbase_package_releases` | base package in a release | `package`, `r_version` |
+| `rbase_recommended` | recommended package in a release, with its version | `r_version`, `package` |
+| `rbase_authors` | person credited by a base package in the newest release | none |
+| `rbase_core_members` | current or former member of R Core | `name` |
+| `rbase_commits` | commit to R's trunk | `revision` |
+| `rbase_commit_packages` | base package a commit touched | `revision`, `package` |
+| `rbase_accounts` | commit account whose owner is known from R's sources | `account` |
+| `rbase_code_summary` | base package in a release, with its code metrics | `package`, `version` |
+| `rbase_api_history` | base package in a release, with the exports added and removed | `package`, `version` |
+| `rbase_functions` | function in a base package in a release (R, C and Fortran) | none |
+| `rbase_call_edges` | call from one function to another in a release | none |
+| `rbase_datasets` | dataset of a base package's newest release | `package`, `name` |
+| `rbase_dataset_versions` | dataset in a release | `package`, `name`, `version` |
+| `rbase_dataset_contents` | distinct content of a dataset | `content_id` |
+| `rbase_dataset_sketches` | distinct content, with the sketch used to compare it with others | `content_id` |
+
+`rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
+`rbase_read_state`, `rbase_attached` and `rbase_offered` are the pipeline's own state.
+
+## What to know before you use it
+
+- Base packages means the 14 that are base packages today. Older ones that were merged into
+  these, such as `ctest`, `mva` and `ts`, have no rows of their own in the releases that
+  shipped them.
+- The `version` of a base package is the R release it shipped with. Versions are text and do not
+  sort in order: join `rbase_releases` and sort by `seq`.
+- The recommended packages are listed from R 1.3.0 on, by name and version only. Their code and
+  history are in CRAN's data.
+- `rbase_commits` covers R's trunk from September 1997, not the release branches. More than half
+  of its commits touch none of the 14 packages, and so have no row in `rbase_commit_packages`.
+- `account` is the Subversion account that made the commit, which need not be the author of the
+  change. `rbase_accounts` names only 7 of the accounts.
+
+## Updates
+
+A run starts every day at 06:00 UTC, and is done within minutes unless there is a new R release
+to read. There are no dated copies. To see how fresh the data is, read
+[manifest.json](https://github.com/r-observatory/r-base/releases/download/current/manifest.json):
+`last_checked` is the last run and `generated_at` the last time the data changed.
+
+## License
+
+This repository is proprietary. Copyright (c) 2026 HJJB, LLC. All rights reserved; see [LICENSE](LICENSE).
+
 ## Feedback
 
 Found a bug, a wrong number, or a missing package? Report it at [r-observatory/feedback](https://github.com/r-observatory/feedback/issues/new/choose). All feedback about R Observatory, the site, the data, and the pipelines, is tracked in one place.
