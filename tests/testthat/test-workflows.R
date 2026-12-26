@@ -23,6 +23,17 @@ test_that("the releases to read again reach the script as an environment variabl
   expect_false(any(grepl("${{", scripts, fixed = TRUE)))
 })
 
+test_that("both workflows run one build of the analyser, and the README asks what another one read", {
+  pin <- function(file) {
+    sub("^  RPKG_ANALYZER_VERSION: v", "", grep("^  RPKG_ANALYZER_VERSION: ", workflow(file), value = TRUE))
+  }
+  expect_identical(pin("update.yml"), "0.5.5")
+  expect_identical(pin("test.yml"), pin("update.yml"))
+  readme <- readLines(test_path("..", "..", "README.md"))
+  asked <- grep("analyzer_version <>", readme, value = TRUE)
+  expect_identical(gsub("^.*analyzer_version <> '|'.*$", "", asked), pin("update.yml"))
+})
+
 test_that("no workflow step decides by gh release view whether the release is there", {
   scripts <- run_lines(workflow("update.yml"))
   expect_false(any(grepl("gh release view", scripts)))

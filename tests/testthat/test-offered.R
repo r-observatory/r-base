@@ -122,6 +122,31 @@ test_that("a pattern is the string R reads, one R cannot compile is passed over,
   expect_identical(expect_silent(offered('exportPattern("(")', 'exportPattern("^x")')), "x__C__")
 })
 
+test_that("R code is what ends in one of the five endings R reads", {
+  dir <- withr::local_tempdir()
+  dir.create(file.path(dir, "R"))
+  files <- c("a.R", "b.r", "c.S", "d.s", "e.q", "f.Rd", "g.Q", "h.txt", "sysdata.rda")
+  for (f in files) writeLines(paste0(substr(f, 1, 1), "_ <- 1"), file.path(dir, "R", f))
+  expect_identical(read_r_code(dir, "p")$offered, c("a_", "b_", "c_", "d_", "e_"))
+  # One such file is enough to say that this release has endings.
+  for (f in c("b.r", "c.S", "d.s", "e.q")) {
+    one <- withr::local_tempdir()
+    dir.create(file.path(one, "R"))
+    file.create(file.path(one, "R", c(f, "README")))
+    expect_identical(name_r_files(one), character(), info = f)
+    expect_setequal(list.files(file.path(one, "R")), c(f, "README"))
+  }
+})
+
+test_that("R code lies in R/ or in its folder for a platform, and its name begins with a letter or a digit", {
+  dir <- withr::local_tempdir()
+  files <- c("a.R", "2d.R", "unix/u.R", "windows/w.R", "mac/m.R", "aqua/q.R",
+             ".hidden.R", "_draft.R", "unix/.u.R", "old/o.R", "unix/old/p.R")
+  for (d in unique(dirname(file.path(dir, "R", files)))) dir.create(d, recursive = TRUE)
+  for (i in seq_along(files)) writeLines(sprintf("x%02d <- 1", i), file.path(dir, "R", files[i]))
+  expect_identical(read_r_code(dir, "p")$offered, sprintf("x%02d", 1:6))
+})
+
 test_that("R code that cannot be read names its file", {
   expect_error(read_r_code(package_folder("a <- function( {"), "stats"), "R/code.R")
 })

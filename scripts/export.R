@@ -210,7 +210,7 @@ export_metrics <- function(path, summary_df, churn_df, api_df,
   shape_fp = "TEXT",
   dim = "TEXT", n_dim = "INTEGER",
   n_stored = "INTEGER", n_cells = "INTEGER", density = "REAL",
-  geom_type = "TEXT", is_geometry = "INTEGER", n_geometries = "INTEGER",
+  geom_type = "TEXT", n_geometries = "INTEGER",
   is_spatial = "INTEGER", bbox = "TEXT",
 
   # What a column or a grid holds, on the same terms summary() reports it.
@@ -279,8 +279,7 @@ export_metrics <- function(path, summary_df, churn_df, api_df,
   # Where a series starts and how often it is sampled. The `tsp` attribute is
   # not hashed, so twelve monthly readings from 2000 and the same twelve read as
   # quarterly readings from 1990 hold the same numbers.
-  ts_start = "REAL", ts_end = "REAL", ts_frequency = "REAL", frequency = "REAL",
-  ts_span = "REAL",
+  ts_start = "REAL", ts_end = "REAL", ts_frequency = "REAL", ts_span = "REAL",
 
   # The index of an indexed series, which is an attribute beside the values
   # rather than a column of them, and every figure taken off it.
@@ -293,8 +292,8 @@ export_metrics <- function(path, summary_df, churn_df, api_df,
   # Spatial detail read off the coordinates, and the projection written beside
   # them. The coordinates are hashed and the projection is not, so a bounding
   # box of the same numbers can mean two different places.
-  geom_dimension = "TEXT", n_empty = "INTEGER",
-  crs_input = "TEXT", crs_epsg = "INTEGER", crs_wkt = "TEXT",
+  geom_dimension = "TEXT", crs_input = "TEXT", crs_epsg = "INTEGER",
+  crs_wkt = "TEXT",
 
   # How a matrix is held, all of it read off the class rather than the cells.
   matrix_shape = "TEXT", matrix_storage = "TEXT",
@@ -1329,11 +1328,31 @@ db_analyzed_state <- function(con) {
   build_ignored = "TEXT", build_ignore_bad_lines = "INTEGER"
 )
 
-#' Coerce each declared 0.5.0 column in a shard frame to its declared class.
+# Every summary column rpkg-analyzer 0.5.4 adds, all of them counts: the calls to
+# other packages, code patterns, and what a package ships besides functions.
+.SUMMARY_054_COLS <- c(
+  n_external_packages_called = "INTEGER", n_external_calls = "INTEGER",
+  n_external_calls_unknown = "INTEGER",
+  n_bare_t_f = "INTEGER", n_one_to_length = "INTEGER", n_library_in_function = "INTEGER",
+  n_equals_na = "INTEGER", n_class_equals = "INTEGER", n_vector_op_in_condition = "INTEGER",
+  n_absolute_paths = "INTEGER", n_download_without_mode = "INTEGER", n_eval_parse = "INTEGER",
+  n_shell_paste = "INTEGER", n_setenv = "INTEGER", n_internal_function = "INTEGER",
+  n_shiny_apps = "INTEGER", n_htmlwidgets = "INTEGER", n_rmarkdown_templates = "INTEGER",
+  n_quarto_extensions = "INTEGER", n_rstudio_addins = "INTEGER", n_stan_files = "INTEGER",
+  n_java_files = "INTEGER", n_python_files = "INTEGER", n_exec_scripts = "INTEGER"
+)
+
+# The declared columns the running analyzer writes, with their SQLite types.
+.declared_summary_cols <- function(analyzer_version) {
+  c(if (analyzer_at_least(analyzer_version, "0.5.0")) .SUMMARY_050_COLS,
+    if (analyzer_at_least(analyzer_version, "0.5.4")) .SUMMARY_054_COLS)
+}
+
+#' Coerce each declared column in a shard frame to its declared class.
 .apply_declared_types <- function(df, analyzer_version) {
-  if (!analyzer_at_least(analyzer_version, "0.5.0")) return(df)
-  for (col in intersect(names(.SUMMARY_050_COLS), names(df))) {
-    df[[col]] <- switch(.SUMMARY_050_COLS[[col]],
+  declared <- .declared_summary_cols(analyzer_version)
+  for (col in intersect(names(declared), names(df))) {
+    df[[col]] <- switch(declared[[col]],
                         TEXT    = as.character(df[[col]]),
                         INTEGER = as.integer(df[[col]]),
                         REAL    = as.double(df[[col]]))
@@ -1341,14 +1360,15 @@ db_analyzed_state <- function(con) {
   df
 }
 
-#' Add every declared 0.5.0 column the summary table lacks, with its declared type.
+#' Add every declared column the summary table lacks, with its declared type. The
+#' rows already there have NULL in it.
 .ensure_summary_columns <- function(con, analyzer_version) {
-  if (!analyzer_at_least(analyzer_version, "0.5.0")) return(invisible(character(0L)))
   if (!SUMMARY_TABLE %in% DBI::dbListTables(con)) return(invisible(character(0L)))
-  add <- setdiff(names(.SUMMARY_050_COLS), DBI::dbListFields(con, SUMMARY_TABLE))
+  declared <- .declared_summary_cols(analyzer_version)
+  add <- setdiff(names(declared), DBI::dbListFields(con, SUMMARY_TABLE))
   for (col in add) {
     DBI::dbExecute(con, sprintf('ALTER TABLE "%s" ADD COLUMN "%s" %s',
-                                SUMMARY_TABLE, col, .SUMMARY_050_COLS[[col]]))
+                                SUMMARY_TABLE, col, declared[[col]]))
   }
   invisible(add)
 }
@@ -1439,7 +1459,7 @@ db_analyzed_state <- function(con) {
 #' @param latest_pkgs  The packages whose newest release this is: only their
 #'   latest-only text is replaced.
 #' @param description_df,release_notes_df Latest-only text rows.
-#' @param analyzer_version The running analyzer build; gates the 0.5.0 schema steps.
+#' @param analyzer_version The running analyzer build; gates the schema steps.
 #' @return invisible(NULL)
 upsert_versions <- function(con, summary_df, churn_df, api_df, functions_df, edges_df,
                             keys, latest_pkgs = character(0L),

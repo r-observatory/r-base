@@ -117,6 +117,18 @@ into the tables bioc-code-metrics writes for Bioconductor, named `rbase_*` (`scr
 `rbase_read_state` records when each release was read, by which analyzer build, and "ok"
 or the analyzer's error; it is pipeline state and the data merge does not copy it.
 
+Since 0.5.4 the analyzer also counts, for `rbase_code_summary`, the calls to other packages
+(`n_external_calls`, `n_external_calls_unknown`, `n_external_packages_called`), twelve code patterns
+(such as `n_bare_t_f` and `n_one_to_length`) and what a package ships besides functions (such as
+`n_shiny_apps` and `n_exec_scripts`). Its
+[README](https://github.com/r-observatory/rpkg-analyzer#readme) says what each one counts. These 24
+columns are NULL for a release that an older analyzer read (see
+[Reading a release again](#reading-a-release-again)). Which functions are called is not kept here.
+
+0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`, `comment_lines_src` and
+`translations`, and for data sets the places of missing values, `crs_epsg`, `dt_indices`, `n_nan`,
+`n_infinite_pos` and `n_infinite_neg`. The analyzer's README says what was wrong before.
+
 `FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
 reads. It is 0.49, R's first release: analyzer 0.5.2 read every base package of all 146
 releases up to 4.6.2, with no failures. Releases before `FIRST_ANALYSED` would get release
@@ -171,13 +183,16 @@ gh workflow run update.yml --repo r-observatory/r-base -f reread="4.6.2, 4.5.0"
 That run reads them whatever the budget of 40, and replaces everything stored for each one it
 reads.
 
-With a new analyser, this lists the releases that an older one read, ready for `reread`. The version
-in it is the one `update.yml` pins:
+A new analyser starts no re-read by itself: the daily run reads only what has never been read, so
+the stored releases keep the older one's figures until somebody asks. This lists the releases that
+an older one read, ready for `reread`. The version in it is the one `update.yml` pins:
 
 ```
 gh release download current --repo r-observatory/r-base --pattern r-base.db
-sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.3'"
+sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.5'"
 ```
+
+One run can read them all. The last full re-read, of 146 releases, took 27 minutes.
 
 The manifest does not show this: `complete` counts a release as read, whichever version read it. A
 release the analyser failed on as a whole has no version, so it is not in the list;
