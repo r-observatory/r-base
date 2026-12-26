@@ -2,8 +2,8 @@
 # package offers in a release. The analyser lists the functions written `name <- function`.
 # When max() became a primitive, or prop.table an alias, it left that list and is still in R.
 
-# The files the analyser reads as R code.
-R_FILE <- "\\.[Rr]$"
+# The files R reads as code, and the analyser with it.
+R_FILE <- "\\.[RrSsq]$"
 
 # R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name R code after its function, with no extension
 # (R/abline), and 0.49 keeps it in funs/. In a package folder where no file has the
