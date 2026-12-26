@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 env:
-  RPKG_ANALYZER_VERSION: v0.5.4
+  RPKG_ANALYZER_VERSION: v0.5.5
 
 jobs:
   test:

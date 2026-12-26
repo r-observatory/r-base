@@ -125,6 +125,10 @@ Since 0.5.4 the analyzer also counts, for `rbase_code_summary`, the calls to oth
 columns are NULL for a release that an older analyzer read (see
 [Reading a release again](#reading-a-release-again)). Which functions are called is not kept here.
 
+0.5.5 also corrects `compiled_external_lib_exposure`, `sysreq_has_java`, `comment_lines_src` and
+`translations`, and for data sets the places of missing values, `crs_epsg`, `dt_indices`, `n_nan`,
+`n_infinite_pos` and `n_infinite_neg`. The analyzer's README says what was wrong before.
+
 `FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
 reads. It is 0.49, R's first release: analyzer 0.5.2 read every base package of all 146
 releases up to 4.6.2, with no failures. Releases before `FIRST_ANALYSED` would get release
@@ -185,10 +189,10 @@ an older one read, ready for `reread`. The version in it is the one `update.yml`
 
 ```
 gh release download current --repo r-observatory/r-base --pattern r-base.db
-sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.4'"
+sqlite3 r-base.db "SELECT group_concat(r_version, ' ') FROM rbase_read_state WHERE analyzer_version <> '0.5.5'"
 ```
 
-One run can read them all: a release takes well under a minute, and the download beside it.
+One run can read them all. The last full re-read, of 146 releases, took 27 minutes.
 
 The manifest does not show this: `complete` counts a release as read, whichever version read it. A
 release the analyser failed on as a whole has no version, so it is not in the list;

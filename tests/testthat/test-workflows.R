@@ -27,7 +27,7 @@ test_that("both workflows run one build of the analyser, and the README asks wha
   pin <- function(file) {
     sub("^  RPKG_ANALYZER_VERSION: v", "", grep("^  RPKG_ANALYZER_VERSION: ", workflow(file), value = TRUE))
   }
-  expect_identical(pin("update.yml"), "0.5.4")
+  expect_identical(pin("update.yml"), "0.5.5")
   expect_identical(pin("test.yml"), pin("update.yml"))
   readme <- readLines(test_path("..", "..", "README.md"))
   asked <- grep("analyzer_version <>", readme, value = TRUE)
