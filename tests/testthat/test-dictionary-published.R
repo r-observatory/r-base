@@ -1,5 +1,5 @@
-# data_dictionary in the r-base.db a run publishes. Only the first test reads the real
-# dictionary.csv.
+# data_dictionary in the r-base.db a run publishes. Only the first and the last test read the
+# real dictionary.csv.
 
 # Columns that only databases from earlier builds of this pipeline have. A run starts from
 # the published one and keeps them, so they are described too.
@@ -77,7 +77,7 @@ test_that("a dictionary that cannot be read is a warning, and the release is sti
   expect_equal(query(release, "SELECT COUNT(*) AS n FROM rbase_releases")$n, 1L)
 })
 
-test_that("a real run reads dictionary.csv, and the daily job skips the test of its text", {
+test_that("a real run has a dictionary, and the daily job skips the tests of its text", {
   timeout <- getOption("timeout")
   withr::defer(options(timeout = timeout))
   expect_true(is.function(real_io()$dictionary))
@@ -89,4 +89,23 @@ test_that("a real run reads dictionary.csv, and the daily job skips the test of 
   }
   expect_match(step("update.yml"), 'SKIP_DICTIONARY_TEST: "true"', fixed = TRUE)
   expect_no_match(step("test.yml"), 'SKIP_DICTIONARY_TEST: "', fixed = TRUE)
+})
+
+test_that("a real run finds this stream's file and the analyser's, and joins them by its prefix", {
+  # It reads the real dictionary.csv, so the daily job skips it like the first test.
+  skip_if(nzchar(Sys.getenv("SKIP_DICTIONARY_TEST")), "SKIP_DICTIONARY_TEST is set")
+  timeout <- getOption("timeout")
+  withr::defer(options(timeout = timeout))
+  bin <- file.path(withr::local_tempdir(), "rpkg-analyzer")
+  file.create(bin)
+  utils::write.csv(data.frame(table_name = "functions", column_name = "loc", description = "Lines.",
+                              unit = "", null_means = "", source = ""),
+                   file.path(dirname(bin), "dictionary.csv"), row.names = FALSE)
+  withr::local_envvar(RPKG_ANALYZER_BIN = bin)
+  # The job runs update.R from the top of the repository.
+  withr::local_dir(test_path("..", ".."))
+  rows <- real_io()$dictionary()
+  loc <- rows[rows$table_name == "rbase_functions" & rows$column_name %in% c("", "loc"), ]
+  expect_equal(loc$column_name, c("", "loc"))
+  expect_equal(loc$description[2], "Lines.")
 })
