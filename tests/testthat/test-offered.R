@@ -138,6 +138,15 @@ test_that("R code is what ends in one of the five endings R reads", {
   }
 })
 
+test_that("R code lies in R/ or in its folder for a platform, and its name begins with a letter or a digit", {
+  dir <- withr::local_tempdir()
+  files <- c("a.R", "2d.R", "unix/u.R", "windows/w.R", "mac/m.R", "aqua/q.R",
+             ".hidden.R", "_draft.R", "unix/.u.R", "old/o.R", "unix/old/p.R")
+  for (d in unique(dirname(file.path(dir, "R", files)))) dir.create(d, recursive = TRUE)
+  for (i in seq_along(files)) writeLines(sprintf("x%02d <- 1", i), file.path(dir, "R", files[i]))
+  expect_identical(read_r_code(dir, "p")$offered, sprintf("x%02d", 1:6))
+})
+
 test_that("R code that cannot be read names its file", {
   expect_error(read_r_code(package_folder("a <- function( {"), "stats"), "R/code.R")
 })

@@ -2,8 +2,9 @@
 # package offers in a release. The analyser lists the functions written `name <- function`.
 # When max() became a primitive, or prop.table an alias, it left that list and is still in R.
 
-# The files R reads as code, and the analyser with it.
-R_FILE <- "\\.[RrSsq]$"
+# The files R reads as code, and the analyser with it: those in R/ and in its folder for a
+# platform whose name begins with a letter or a digit. mac and aqua are of old releases.
+R_FILE <- "^R/((unix|windows|mac|aqua)/)?[A-Za-z0-9][^/]*\\.[RrSsq]$"
 
 # R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name R code after its function, with no extension
 # (R/abline), and 0.49 keeps it in funs/. In a package folder where no file has the
@@ -12,7 +13,7 @@ R_FILE <- "\\.[RrSsq]$"
 name_r_files <- function(dir) {
   folder <- if (dir.exists(file.path(dir, "funs"))) "funs" else "R"
   files <- list.files(file.path(dir, folder), recursive = TRUE)
-  if (!length(files) || any(grepl(R_FILE, files))) return(character())
+  if (!length(files) || any(grepl(R_FILE, file.path("R", files)))) return(character())
   if (folder == "funs") file.rename(file.path(dir, "funs"), file.path(dir, "R"))
   to <- file.path("R", paste0(files, ".R"))
   file.rename(file.path(dir, "R", files), file.path(dir, to))
@@ -184,8 +185,8 @@ primitive_names <- function(lines) {
 #'   code, comments aside; whether it holds a function the analyser should find; and the
 #'   exportPattern() expressions, NULL without a NAMESPACE.
 read_r_code <- function(dir, package) {
-  files <- sort(grep(R_FILE, list.files(file.path(dir, "R"), recursive = TRUE), value = TRUE), method = "radix")
-  code <- lapply(file.path("R", files), function(file) {
+  files <- file.path("R", list.files(file.path(dir, "R"), recursive = TRUE))
+  code <- lapply(sort(grep(R_FILE, files, value = TRUE), method = "radix"), function(file) {
     path <- file.path(dir, file)
     tryCatch(as.list(parse_r_code(rawToChar(readBin(path, "raw", file.size(path))))), error = function(e) {
       stop(sprintf("could not read %s: %s", file, conditionMessage(e)), call. = FALSE)
