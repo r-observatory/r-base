@@ -293,8 +293,8 @@ check_release_list <- function(con, releases) {
 #' @param io list of functions the run reads the outside world through, so tests can
 #'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
 #'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
-#'   and optionally accounts() (default account_names()) and pause(n), the wait after a
-#'   download's n-th failure.
+#'   and optionally accounts() (default account_names()), pause(n), the wait after a
+#'   download's n-th failure, and dictionary(), the rows of data_dictionary (default none).
 #' @param out_dir where the published r-base.db and manifest.json are (if any) and
 #'   where this run's are left.
 #' @param budget_releases the most releases to read this run.
@@ -393,6 +393,9 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   remaining <- length(unread())
   failures <- analyser_failures(con)
   changed <- !existed || n_read > 0L || compared > 0L || !identical(before, change_snapshot(con))
+  # A changed description goes out with the next database that is published. It is no reason
+  # to publish one.
+  if (changed) write_dictionaries(stats::setNames(list(con), UPDATE_DB), io$dictionary)
   DBI::dbDisconnect(con)
   on.exit()
   write_manifest(out_dir, published, prior, changed = changed, complete = remaining == 0L,
@@ -570,7 +573,8 @@ real_io <- function() {
     pause = function(n) Sys.sleep(15 * n),
     authors_text = function() readLines(AUTHORS_URL, warn = FALSE),
     commits = function(since_date) read_commits("https://github.com/wch/r-source", since_date),
-    analyzer = analyze_release)
+    analyzer = analyze_release,
+    dictionary = function() stream_dictionary("dictionary.csv", "rbase_"))
 }
 
 if (sys.nframe() == 0L) {
@@ -578,7 +582,8 @@ if (sys.nframe() == 0L) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
-  for (f in c("release_text", "export", "r_code", "data_scripts", "analyze")) source(file.path("scripts", paste0(f, ".R")))
+  for (f in c("release_text", "export", "r_code", "data_scripts", "analyze", "dictionary",
+              "analyzer_dictionary")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
   summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")

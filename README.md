@@ -81,6 +81,7 @@ For R's own packages together with CRAN and Bioconductor, use
 | `rbase_dataset_versions` | dataset in a release | `package`, `name`, `version` |
 | `rbase_dataset_contents` | distinct content of a dataset | `content_id` |
 | `rbase_dataset_sketches` | distinct content, with the sketch used to compare it with others | `content_id` |
+| `data_dictionary` | table or column, with what it means | `table_name`, `column_name` |
 
 `rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
 `rbase_read_state`, `rbase_attached` and `rbase_offered` are the pipeline's own state.
@@ -168,6 +169,15 @@ It always describes the published `r-base.db`, also after a run that changed not
   (its error, for the whole release or package by package). They count as read, so `complete`
   can be true beside them.
 - `changed`: whether the last run changed the database.
+
+### data_dictionary
+
+The descriptions in `data_dictionary` come from `dictionary.csv`, which has the tables and the
+columns this pipeline fills itself, and from the `dictionary.csv` that lies beside the analyser
+binary for the columns it fills. Where both have a column, the row here counts. A test fails when
+a published table or column has no description; the daily run skips it with
+`SKIP_DICTIONARY_TEST`. A changed text goes out with the next database that is published and does
+not start one.
 
 ### Reading a release again
 
