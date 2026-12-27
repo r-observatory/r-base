@@ -25,12 +25,14 @@ without_addresses <- function(text) {
 PARTICLE <- "(?:van|von|de|der|den|da|di|du|la|le|ten|el)"
 
 # Replace each of `names` where it stands as a whole, in any capitals: the longest first, or
-# a shorter one would leave the rest of it. A family name can go on after a small word, as in
-# "Ana Alder de B.", and goes with it.
+# a shorter one would leave the rest of it. A letter next to it, also after a hyphen or an
+# apostrophe, makes it another name, as in "Ana Alder-Birch"; the 's of "Ana Alder's" doesn't.
+# A family name can go on after a small word, as in "Ana Alder de B.", and goes with it.
 without_names <- function(text, names) {
   for (words in strsplit(names[order(-nchar(names))], "\\s+")) {
-    text <- gsub(sprintf("(?<!\\p{L})(?i:%s)(?!\\p{L})(?:(?:\\s+%s)+\\s+\\p{Lu}\\p{L}*)?",
-                         paste0("\\Q", words, "\\E", collapse = "\\s+"), PARTICLE),
+    text <- gsub(sprintf("%s(?i:%s)%s(?:(?:\\s+%s)+\\s+\\p{Lu}\\p{L}*)?",
+                         "(?<!\\p{L})(?<!\\p{L}['\u2019-])", paste0("\\Q", words, "\\E", collapse = "\\s+"),
+                         "(?!\\p{L}|-\\p{L}|['\u2019](?![sS](?!\\p{L}))\\p{L})", PARTICLE),
                  NAME_GONE, text, perl = TRUE)
   }
   text
@@ -151,3 +153,6 @@ left_out_names <- function(path = "data/not-listed.txt") {
   names <- trimws(gsub("\\s+", " ", sub("#.*", "", readLines(path, encoding = "UTF-8", warn = FALSE))))
   data.frame(line = which(nzchar(names)), name = names[nzchar(names)])
 }
+
+# Two words or more. One alone, such as "Mark" or "Will", would be taken out of ordinary text.
+is_full_name <- function(name) grepl("\\p{L}\\S*\\s+\\S*\\p{L}", name, perl = TRUE)

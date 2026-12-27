@@ -14,7 +14,6 @@ world <- function(..., env = parent.frame()) {
           core = list("4.5.1" = "Bob Jones", "4.6.0" = c("Alice Smith", "Bob Jones"), "4.6.2" = "Bob Jones"),
           core_lists = fake_core_lists(c("Alice Smith", "Bob Jones", "Carol White", "Dan Brown"), "2020-01-01",
                                        "1.7.0", "4.5.0"),
-          left_out = "Eve Elm",
           ..., env = env)
 }
 

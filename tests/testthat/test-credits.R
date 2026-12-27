@@ -110,6 +110,16 @@ test_that("nothing of the name stays: capitals, the longer spelling, a family na
                    c("typo thanks to [name removed].", "from [name removed], too", "[name removed] de facto"))
 })
 
+test_that("a name inside a longer one is another person's, on both sides", {
+  longer <- c("from Ben Birch-Jones", "by Al-Ben Birch", "from Ben Birch'Alder", "by D\u2019Ben Birch",
+              "by Joben Birch")
+  expect_identical(without_names(longer, "Ben Birch"), longer)
+  expect_identical(without_names(c("Ben Birch's patch", "BEN BIRCH'S", "Ben Birch\u2019s", "Ben Birch' patch",
+                                   "'Ben Birch'", "typo -Ben Birch- again"), "Ben Birch"),
+                   c("[name removed]'s patch", "[name removed]'S", "[name removed]\u2019s", "[name removed]' patch",
+                     "'[name removed]'", "typo -[name removed]- again"))
+})
+
 test_that("the others in a list keep their credit when one of them is left out", {
   text <- without_names("from Ana Alder, Ben Birch and Cy Cedar", c("Ana Alder", "Ben Birch"))
   expect_identical(credits_in(text), "Cy Cedar (from)")
@@ -217,7 +227,6 @@ publish_old <- function(release, io) {
   con <- update_db(release)
   on.exit(DBI::dbDisconnect(con))
   for (sql in c("DROP TABLE rbase_commit_credits", "DROP TABLE rbase_core_listed", "DROP TABLE rbase_accounts",
-                "DROP TABLE rbase_left_out",
                 "DROP TABLE rbase_core_members",
                 "CREATE TABLE rbase_accounts (account TEXT NOT NULL PRIMARY KEY, name TEXT)",
                 'CREATE TABLE rbase_core_members (name TEXT NOT NULL, given TEXT, family TEXT,
@@ -271,22 +280,57 @@ test_that("who asks not to be listed goes from the credits and the subjects, how
   }
 })
 
-test_that("a line that has never had a name to leave out is told by its number, and not by the name", {
+told <- function(notes) grep("^- Line", unlist(strsplit(notes, "\n")), value = TRUE)
+
+test_that("a run says what each line did, by its number and not by the name", {
   release <- withr::local_tempdir()
   io <- function(left_out, env = parent.frame()) {
-    fake_io(releases = "4.6.2", commits = 1L, subjects = "from Ana Alder", left_out = left_out, env = env)
+    fake_io(releases = "4.6.2", commits = 3L, subjects = c("from Ana Alder", "fix"), left_out = left_out, env = env)
   }
-  told <- function(notes) grep("not-listed", notes, value = TRUE)
-  first <- told(run_day(io(c("Ana Alder", "Ben Brich")), release)$notes)
-  expect_length(first, 1L)
-  expect_match(first, "data/not-listed.txt: 2$")
-  expect_no_match(first, "Brich")
-  # The name has gone from the subjects by now, and its line is still known to work.
-  expect_identical(told(run_day(io(c("Ana Alder", "Ben Brich")), release)$notes), first)
-  expect_identical(told(run_day(io("Ana Alder"), release)$notes), character())
-  # What is kept of a line goes with it.
+  run_day(io(character()), release)
+  # Each commit is stored and fetched again, and counts once.
+  notes <- run_day(io(c("Ana Alder", "Ben Brich")), release)$notes
+  expect_identical(told(notes), c("- Line 1: name taken out of 2 subjects.",
+                                  "- Line 2: nothing to take out in this run."))
+  expect_no_match(notes, "Alder|Brich")
+  # Later, when no commit of the last week has the name.
+  later <- io("Ana Alder")
+  later$commits <- function(since_date) parse_git_log(character())
+  got <- run_day(later, release)
+  expect_false(got$changed)
+  expect_identical(told(got$notes), "- Line 1: nothing to take out in this run.")
+  expect_match(got$notes, "earlier run", all = FALSE)
+})
+
+test_that("a line with a single word is not applied, and the run warns and goes on", {
+  release <- withr::local_tempdir()
+  expect_output(
+    got <- run_day(fake_io(releases = "4.6.2", commits = 2L, subjects = c("Mark it as experimental", "from Ana Alder"),
+                           left_out = c("mark", "Ana Alder")), release),
+    "::warning::data/not-listed.txt, line 1: not applied. A full name is needed", fixed = TRUE)
+  expect_true(got$changed)
+  expect_identical(subjects_of(release), c("Mark it as experimental", "from [name removed]"))
+  expect_identical(told(got$notes), c("- Line 1: not applied. A full name is needed, not a single word.",
+                                      "- Line 2: name taken out of 1 subject."))
+})
+
+test_that("a line taken out again brings the name back in the commits that are read again, and in no older one", {
+  release <- withr::local_tempdir()
+  io <- function(left_out, env = parent.frame()) {
+    out <- fake_io(releases = "4.6.2", commits = 3L, subjects = "from Ana Alder", left_out = left_out, env = env)
+    all <- out$commits(NULL)$commits
+    all$committed_at[1] <- "2026-12-01T10:00:00+00:00"
+    out$commits <- function(since_date) {
+      new <- as.Date(substr(all$committed_at, 1, 10)) >= (if (is.null(since_date)) "1997-01-01" else since_date)
+      list(commits = all[new, ], touched = data.frame(revision = all$revision[new], package = "stats"))
+    }
+    out
+  }
+  run_day(io("Ana Alder"), release)
+  expect_identical(credits_of(release)$revision, integer())
   expect_true(run_day(io(character()), release)$changed)
-  expect_identical(query(release, "SELECT COUNT(*) AS n FROM rbase_left_out")$n, 0L)
+  expect_identical(subjects_of(release), c("from [name removed]", "from Ana Alder", "from Ana Alder"))
+  expect_identical(credits_of(release)$revision, 2:3)
 })
 
 test_that("a correction made later changes the rows already published", {

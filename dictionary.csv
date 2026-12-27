@@ -76,8 +76,6 @@
 "rbase_commit_credits","revision","Number of the commit, as in rbase_commits.","","","github.com/wch/r-source, a copy of the Subversion repository of R"
 "rbase_commit_credits","name","Name of the person. Where the commits write it in several ways, one way stands here for all, so it can differ from the subject.","","","github.com/wch/r-source, a copy of the Subversion repository of R"
 "rbase_commit_credits","words","The words that give the credit, in lower case: those before the name, such as thanks to or patch by, or those after it, such as suggested changes. '': the name stands alone, in brackets or at the end of the subject.","","","github.com/wch/r-source, a copy of the Subversion repository of R"
-"rbase_left_out","","Which names in this pipeline's list of people who asked not to be listed have been found in commits, one row per name, as a hash. State of the pipeline: a name in the list without a row here is most likely misspelt.","","","Computed here"
-"rbase_left_out","name_sha256","SHA-256 hash of the name in lower case.","","","Computed here"
 "rbase_read_state","","When and with what each R release was read, one row per release. State of the pipeline: a release with a row is not read again by itself, also not by a newer analyser.","","","Computed here"
 "rbase_read_state","r_version","R release.","","","CRAN, name of the source file of R"
 "rbase_read_state","read_at","When the release was read.","UTC time","","Computed here"

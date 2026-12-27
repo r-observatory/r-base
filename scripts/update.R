@@ -14,12 +14,11 @@ UPDATE_DB <- "r-base.db"
 UPDATE_MANIFEST <- "manifest.json"
 
 # The tables this script owns. The copied writers create the code, dataset and
-# text tables. Four are pipeline state, like rbase_read_state: rbase_attached, the
+# text tables. Three are pipeline state, like rbase_read_state: rbase_attached, the
 # packages each release attaches at start-up, kept so rbase_packages can be rebuilt
 # from the stored releases; rbase_offered, the names a package offers in a release as
-# a JSON array, which compare_exports() reads; rbase_core_listed, the members of R Core
-# that the releases after those in data/core-lists.tsv list; and rbase_left_out, which
-# lines of data/not-listed.txt have had a name to leave out.
+# a JSON array, which compare_exports() reads; and rbase_core_listed, the members of R
+# Core that the releases after those in data/core-lists.tsv list.
 ensure_update_tables <- function(con) {
   for (sql in c(
     'CREATE TABLE IF NOT EXISTS rbase_releases (r_version TEXT NOT NULL PRIMARY KEY,
@@ -49,8 +48,7 @@ ensure_update_tables <- function(con) {
     'CREATE TABLE IF NOT EXISTS rbase_commit_packages (revision INTEGER NOT NULL,
        package TEXT NOT NULL, PRIMARY KEY (revision, package))',
     'CREATE TABLE IF NOT EXISTS rbase_commit_credits (revision INTEGER NOT NULL,
-       name TEXT NOT NULL, words TEXT, PRIMARY KEY (revision, name))',
-    'CREATE TABLE IF NOT EXISTS rbase_left_out (name_sha256 TEXT NOT NULL PRIMARY KEY)')) {
+       name TEXT NOT NULL, words TEXT, PRIMARY KEY (revision, name))')) {
     DBI::dbExecute(con, sql)
   }
   # Added later, so a database published before lacks them.
@@ -114,17 +112,23 @@ clean_stored_subjects <- function(con, clean) {
   length(changed) > 0L
 }
 
-# Which lines of data/not-listed.txt have a name that no subject ever had, so that a typing
-# error is seen. A name that was found has gone from the subjects by the next run, so its hash
-# is kept, for as long as the file has it.
-lines_without_effect <- function(con, left_out, corrections, subjects) {
-  hash <- vapply(tolower(left_out$name), digest::digest, "", algo = "sha256", serialize = FALSE, USE.NAMES = FALSE)
-  had <- hash %in% DBI::dbGetQuery(con, "SELECT name_sha256 FROM rbase_left_out")$name_sha256
-  for (i in which(!had)) {
-    had[i] <- any(without_names(subjects, all_spellings(left_out$name[i], corrections)) != subjects)
-  }
-  replace_table(con, "rbase_left_out", data.frame(name_sha256 = unique(hash[had])))
-  left_out$line[!had]
+# What each line of data/not-listed.txt did in this run, by its number and not by the name,
+# because the job summary is public too.
+# @param commits data.frame(revision, subject), the stored and the fetched ones as they were.
+left_out_notes <- function(left_out, corrections, commits) {
+  if (nrow(left_out) == 0L) return(character())
+  did <- vapply(seq_len(nrow(left_out)), function(i) {
+    if (!is_full_name(left_out$name[i])) return("not applied. A full name is needed, not a single word.")
+    has <- without_names(commits$subject, all_spellings(left_out$name[i], corrections)) != commits$subject
+    n <- length(unique(commits$revision[has]))
+    if (n == 0L) return("nothing to take out in this run.")
+    sprintf("name taken out of %d subject%s.", n, if (n == 1L) "" else "s")
+  }, "")
+  refused <- startsWith(did, "not applied")
+  cat(sprintf("::warning::data/not-listed.txt, line %d: %s\n", left_out$line[refused], did[refused]), sep = "")
+  paste(c("What data/not-listed.txt did in this run. A line that did its work in an earlier run has nothing left to",
+          "take out, and that is no fault. If a line is new, look at how the name is written.",
+          "", sprintf("- Line %d: %s", left_out$line, did)), collapse = "\n")
 }
 
 # The commits run's start: a week before the newest stored one, or NULL for all history.
@@ -391,7 +395,7 @@ change_snapshot <- function(con) {
   read <- function(t) DBI::dbGetQuery(con, sprintf("SELECT * FROM %s ORDER BY rowid", t))
   c(lapply(c("rbase_releases", "rbase_package_releases", "rbase_recommended", "rbase_packages",
              "rbase_authors", "rbase_core_members", "rbase_core_listed", "rbase_accounts",
-             "rbase_commit_credits", "rbase_left_out"), read),
+             "rbase_commit_credits"), read),
     DBI::dbGetQuery(con, "SELECT subject FROM rbase_commits ORDER BY revision"),
     DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_commit_packages"))
 }
@@ -457,11 +461,12 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   accounts <- if (!is.null(io$accounts)) io$accounts() else account_names()
   replace_table(con, "rbase_accounts", accounts[, c("account", "name", "shared")])
   people <- if (!is.null(io$people)) io$people() else people_files()
-  left_out <- all_spellings(people$left_out$name, people$corrections)
+  left_out <- all_spellings(Filter(is_full_name, people$left_out$name), people$corrections)
   clean <- function(text) without_names(without_addresses(text), left_out)
   got <- io$commits(commits_since(con))
-  subjects <- c(DBI::dbGetQuery(con, "SELECT subject FROM rbase_commits")$subject, got$commits$subject)
-  no_effect <- lines_without_effect(con, people$left_out, people$corrections, subjects)
+  notes <- left_out_notes(people$left_out, people$corrections,
+                          rbind(DBI::dbGetQuery(con, "SELECT revision, subject FROM rbase_commits"),
+                                got$commits[c("revision", "subject")]))
   # The stored ones first: the commits of the last week come again, and replace theirs.
   cleaned <- clean_stored_subjects(con, clean)
   got$commits$subject <- clean(got$commits$subject)
@@ -521,10 +526,7 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   if (length(failed)) stop_unread(failed, because)
 
   rebuild_from_releases(con)
-  notes <- c(if (length(no_effect)) {
-               paste("No commit has the name on these lines of data/not-listed.txt:", paste(no_effect, collapse = ", "))
-             },
-             read_core_lists(con, io, releases, people$core_lists),
+  notes <- c(notes, read_core_lists(con, io, releases, people$core_lists),
              write_people(con, members, people, releases))
   # SQLite keeps an old text in the space its row leaves, so write the file anew.
   if (cleaned) DBI::dbExecute(con, "VACUUM")

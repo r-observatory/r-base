@@ -85,8 +85,8 @@ For R's own packages together with CRAN and Bioconductor, use
 | `data_dictionary` | table or column, with what it means | `table_name`, `column_name` |
 
 `rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
-`rbase_read_state`, `rbase_attached`, `rbase_offered`, `rbase_core_listed` and `rbase_left_out` are
-the pipeline's own state.
+`rbase_read_state`, `rbase_attached`, `rbase_offered` and `rbase_core_listed` are the pipeline's
+own state.
 
 ## What to know before you use it
 
@@ -410,7 +410,10 @@ files below also reaches the old rows. The next run publishes it. Nothing has to
 - `data/not-listed.txt` names the people who asked not to be listed. They are left out of
   `rbase_commit_credits`, and `[name removed]` stands for the name in `rbase_commits.subject`, in
   any capitals and in every spelling that this file or `data/credit-names.tsv` has. Move the
-  person's lines from there to `data/not-listed.txt`, so that one file names them and not two.
+  person's lines from there to `data/not-listed.txt`, so that one file names them and not two. For
+  a line "Jane Doe", Jane Doe-Smith is another person and stays, but of Mary Jane Doe only the first
+  word is left. A line with a single word is not applied, because it would be taken out of ordinary
+  text.
 
 What the second file can't do, and what whoever asks should be told: the name stays in that file and
 in the history of this repository, which are public; in `rbase_core_members`, `rbase_accounts`,
@@ -418,11 +421,16 @@ in the history of this repository, which are public; in `rbase_core_members`, `r
 database that [r-observatory/data](https://github.com/r-observatory/data/releases) has published; in
 the job summaries and logs of earlier runs, for as long as GitHub keeps them; and in R's own log.
 
-A line whose name no commit has is most likely a typing error. The job summary gives its number, not
-the name. To tell it from a line that has done its work, `rbase_left_out` keeps the hash of each
-line that has had an effect. The hash goes when the line does. Taking a line out does not bring the
-name back in the subjects, whose text is no longer stored. That needs the whole log read again,
-which a run does only when `rbase_commits` is empty.
+The job summary says what each line did in that run, by its number and not by the name, such as
+"Line 2: name taken out of 102 subjects". Look at it after the first run with a new line. "Nothing to
+take out in this run" then means that the commits write the name in another way. In later runs it is as
+it should be, because the name is gone from the stored subjects.
+
+When a line is taken out again, the name comes back only in the commits that are read from then on.
+Each run reads those from a week before the newest stored one again, so they show it too. All older
+ones keep `[name removed]`, and the person has no credit for them. Tried with a person credited in 103
+commits: 8 came back. The others need the whole log read again, which a run does only when
+`rbase_commits` is empty.
 
 An e-mail address is taken out before a subject is stored. One in brackets behind a name goes with
 its brackets, and `[address removed]` stands for any other. An address ends in a top-level domain
