@@ -1,8 +1,37 @@
-account	name	evidence
-bates	Douglas M. Bates	src/library/splines/man/splines-package.Rd:25
-duncan	Duncan Temple Lang	src/library/base/man/getLoadedDLLs.Rd:46
-ihaka	Ross Ihaka	src/main/util.c:3044
-maechler	Martin Maechler	src/library/base/man/noquote.Rd:47
-paul	Paul Murrell	src/library/grid/man/grid-package.Rd:43
-ripley	Brian D. Ripley	src/library/utils/man/person.Rd:209
-tlumley	Thomas Lumley	doc/manual/R-FAQ.texi:995
+account	name	shared	evidence
+(no author)		1	git-svn's name for a commit without an account; the 14 after r1 are of 21 to 28 September 2004
+apache		1	the web server's account: all 269 commits are "(auto)", August 2004 to June 2005
+bates	Douglas Bates	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Douglas Bates begins with the account's name
+deepayan	Deepayan Sarkar	0	AUTHORS of R 2.6.0 to 2.10.1: the address of Deepayan Sarkar begins with the account's name
+duncan	Duncan Temple Lang	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Duncan Temple Lang begins with the account's name
+falcon	Seth Falcon	0	the family name of Seth Falcon, the only member of R Core with it; first commit 2007-08-06, added to doc/AUTHORS in r42444 of 2007-08-09
+guido	Guido Masarotto	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Guido Masarotto begins with the account's name
+hornik	Kurt Hornik	0	the family name of Kurt Hornik, the only member of R Core with it; in the README's list of members since R 0.60.0, first commit 1997-09-18
+iacus	Stefano Iacus	0	the family name of Stefano Iacus, the only member of R Core with it; first commit 2001-04-30, added to AUTHORS in r13157 of 2001-03-20
+ihaka	Ross Ihaka	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Ross Ihaka begins with the account's name
+jagan	Mikael Jagan	0	the family name of Mikael Jagan, the only member of R Core with it; first commit 2026-06-06, added to doc/AUTHORS in r90010 of 2026-05-07
+jmc	John Chambers	0	AUTHORS of R 1.2.0 to 2.10.1: the address of John Chambers begins with the account's name
+kalibera	Tomas Kalibera	0	the family name of Tomas Kalibera, the only member of R Core with it; first commit 2016-12-20, added to doc/AUTHORS in r71831 of 2016-12-21
+lawrence	Michael Lawrence	0	the family name of Michael Lawrence, the only member of R Core with it; first commit 2014-09-05, added to doc/AUTHORS in r66638 of 2014-09-18
+leisch	Friedrich Leisch	0	the family name of Friedrich Leisch, the only member of R Core with it; first commit 1997-10-02, in the README's list of members since R 0.61.0 of 1997-12-21
+ligges	Uwe Ligges	0	the family name of Uwe Ligges, the only member of R Core with it; first commit 2011-08-16, added to doc/AUTHORS in r56389 of 2011-07-16
+luke	Luke Tierney	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Luke Tierney begins with the account's name
+lyndon	Lyndon Drake	0	COPYRIGHTS of R 0.90.0 to 1.2.0: src/gnome is copyright 1998-1999 Lyndon Drake; the account's 39 commits are to src/gnome and its build, July to September 1999
+maechler	Martin Maechler	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Martin Maechler begins with the account's name
+martyn	Martyn Plummer	0	AUTHORS in r21392 of 2002-10-01: Martyn Plummer has had write access for the GNOME gui since early 2002; the account's commits are on it, the first already of 2001-09-14
+mike		0	one commit, r5154 of 1999-07-14; nothing in R's sources says whose account it is
+morgan	Martin Morgan	0	the family name of Martin Morgan, the only member of R Core with it; first commit 2014-11-08, added to doc/AUTHORS in r66638 of 2014-09-18
+murdoch	Duncan Murdoch	0	AUTHORS of R 1.6.0 to 2.10.1: the address of Duncan Murdoch begins with the account's name
+murrell	Paul Murrell	0	the family name of Paul Murrell, the only member of R Core with it; in the README's list of members since R 0.60.0, first commit 2000-01-27
+paul	Paul Murrell	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Paul Murrell begins with the account's name
+pd	Peter Dalgaard	0	r51207 of 2010-03-05, by the account, "new mail address for pd": changes the address of Peter Dalgaard in doc/AUTHORS
+plummer	Martyn Plummer	0	AUTHORS of R 1.6.0 to 2.10.1: the address of Martyn Plummer begins with the account's name
+r		1	made the first import, r2 of 1997-09-18, and 91 commits up to April 1999; no person's name, and R's sources give it no owner
+rgentlem	Robert Gentleman	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Robert Gentleman begins with the account's name
+ripley	Brian Ripley	0	AUTHORS of R 1.2.0 to 2.10.1: the address of Brian Ripley begins with the account's name
+root		1	the machine's administrator: 42 of 43 commits are "(auto)", July 2004 to April 2005
+smeyer	Sebastian Meyer	0	the initial and family name of Sebastian Meyer, the only member of R Core they fit; first commit 2021-11-23, added to doc/AUTHORS in r81061 of 2021-10-15
+thomas	Thomas Lumley	0	AUTHORS of R 1.2.0 to 1.2.1: the address of Thomas Lumley begins with the account's name
+tlumley	Thomas Lumley	0	AUTHORS of R 1.2.2 to 2.10.1: the address of Thomas Lumley begins with the account's name
+turner	Heather Turner	0	the family name of Heather Turner, the only member of R Core with it; first commit 2026-06-16, added to doc/AUTHORS in r89606 of 2026-03-12
+urbaneks	Simon Urbanek	0	r38021 of 2006-05-10, by the account, "Updated e-mail SU": changes the address of Simon Urbanek in doc/AUTHORS

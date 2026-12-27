@@ -1,0 +1,26 @@
+# People who asked not to be listed as credited in R's commits.
+#
+# One name per line, first and last name. Capitals don't matter. A # starts a comment.
+# A line with a single word is not applied, because it would be taken out of ordinary text.
+# Give every way in which the commits write the name its own line. If the person has lines
+# in data/credit-names.tsv, move those spellings here and take the lines out there, so
+# that this is the only file here that lists them as credited.
+#
+# The next daily run leaves the person out of rbase_commit_credits and writes
+# [name removed] for the name in every subject in rbase_commits, also in the rows
+# published before. It publishes by itself, and the site follows with the next data merge.
+# The job summary says by number, not by name, what each line did: look at it after the
+# first run with a new line. "Nothing to take out" then means that the name is written in
+# another way. In later runs it is as it should be.
+#
+# The name stays in these places, and whoever asks should be told so:
+# - in this file, and in the history of this repository. Both are public.
+# - in the tables that name people for another reason: rbase_core_members,
+#   rbase_accounts, rbase_authors and rbase_package_releases.
+# - in the dated copies of the site's database that r-observatory/data has published.
+# - in the job summaries and logs of earlier runs, for as long as GitHub keeps them.
+# - in R's own log, on svn.r-project.org and GitHub.
+#
+# When a line is taken out again, the name comes back only in the commits that are read
+# from then on. Each run reads those of about the last week again, so they show it too. All
+# older ones keep [name removed]: see the README.

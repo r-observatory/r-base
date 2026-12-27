@@ -14,7 +14,9 @@ FAKE_AUTHORS <- c(
 # `without` maps a version to the packages it does not ship. Every tarball holds base, as
 # R's do; the analyser finds code in `packages` only. A version in `same_data` holds the
 # dataset of the version it maps to. `offers` maps a version to names its packages offer
-# that are no function of their R code, such as a primitive. `commits` is how many commits trunk has. The
+# that are no function of their R code, such as a primitive. `commits` is how many commits trunk has,
+# `subjects` their first lines and `accounts_of` their accounts. `core` maps a version to the members of
+# R Core in its doc/AUTHORS. `corrections`, `left_out` and `core_lists` stand for the files in data/. The
 # tarballs are kept until the test of `env` ends.
 # `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
 # commits() call was given, `majors()` the major versions whose folders were asked for.
@@ -22,6 +24,8 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                     commits = 0L, exports = list(), no_namespace = character(),
                     download_fails = character(), damaged = character(), flaky = integer(),
                     partly_fails = list(), without = list(), same_data = character(), offers = list(),
+                    subjects = "fix", accounts_of = "ripley", core = list(),
+                    corrections = fake_corrections(), left_out = character(), core_lists = fake_core_lists(),
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
@@ -47,7 +51,7 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
       if (version %in% download_fails || tries <= sum(flaky[names(flaky) == version])) {
         stop("the download failed")
       }
-      path <- make_r_tarball(dir, version, union("base", shipped(version)))
+      path <- make_r_tarball(dir, version, union("base", shipped(version)), core = core[[version]])
       if (version %in% damaged) {
         writeBin(readBin(path, "raw", file.size(path) %/% 2), path)
       }
@@ -56,14 +60,16 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     pause = function(n) log$paused <- c(log$paused, n),
     paused = function() log$paused,
     authors_text = function() FAKE_AUTHORS,
-    accounts = function() data.frame(account = "ripley", name = "Brian Ripley",
-                                     stringsAsFactors = FALSE),
+    accounts = function() data.frame(account = c("ripley", "alice", "root"),
+                                     name = c("Brian Ripley", "Alice Smith", NA), shared = c(0L, 0L, 1L)),
+    people = function() list(corrections = corrections, core_lists = core_lists,
+                             left_out = data.frame(line = seq_along(left_out), name = left_out)),
     commits = function(since_date) {
       log$since <- c(log$since, list(since_date))
       i <- seq_len(commits)
       list(commits = data.frame(revision = i, sha = sprintf("sha%d", i),
                                 committed_at = sprintf("2026-12-%02dT10:00:00+00:00", 10L + i),
-                                account = rep("ripley", length(i)), subject = rep("fix", length(i)),
+                                account = rep_len(accounts_of, length(i)), subject = rep_len(subjects, length(i)),
                                 stringsAsFactors = FALSE),
            touched = data.frame(revision = i, package = rep("stats", length(i)),
                                 stringsAsFactors = FALSE))
@@ -111,6 +117,15 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     downloaded = function() log$files,
     since = function() log$since,
     majors = function() log$majors)
+}
+
+# Rows of data/credit-names.tsv and data/core-lists.tsv.
+fake_corrections <- function(found = character(), name = character(), revision = rep("", length(found))) {
+  data.frame(found = found, name = name, revision = revision)
+}
+fake_core_lists <- function(name = character(), added = character(), first_release = character(),
+                            last_release = first_release) {
+  data.frame(name = name, added = added, first_release = first_release, last_release = last_release)
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))

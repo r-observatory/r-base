@@ -93,7 +93,9 @@ read_commits <- function(repo_url = "https://github.com/wch/r-source", since_dat
   out
 }
 
+# The accounts that commit, each with its owner's name, NA when it is not known or when the
+# account is `shared`: a technical one, or one of several people.
 account_names <- function(path = "data/accounts.tsv") {
-  a <- utils::read.delim(path, quote = "", comment.char = "", stringsAsFactors = FALSE)
-  a[, c("account", "name")]
+  a <- utils::read.delim(path, quote = "", comment.char = "", na.strings = "", stringsAsFactors = FALSE)
+  a[, c("account", "name", "shared")]
 }

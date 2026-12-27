@@ -5,12 +5,13 @@
 # `defaults_in` is where the default-packages code goes, relative to src/library
 # (NULL for nowhere); `common_lines` replaces the default code written to it; `latin1` adds a Latin-1 byte to that file. `bare` packages
 # get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
-# become <name>.tgz links beside the versioned recommended files.
+# become <name>.tgz links beside the versioned recommended files. `core` names the members of
+# R Core in its doc/AUTHORS (NULL for no such file, NA for one in other words).
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
                            unversioned = character(), latin1 = FALSE, common_lines = NULL,
-                           r_code = list(), namespace = list()) {
+                           r_code = list(), namespace = list(), core = NULL) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -23,6 +24,11 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
                  "Description: Description of the package.", "License: Part of R @VERSION@",
                  "Imports: utils", "NeedsCompilation: yes"),
                file.path(lib, p, "DESCRIPTION.in"))
+  }
+  if (!is.null(core)) {
+    dir.create(file.path(top, "doc"))
+    writeLines(if (anyNA(core)) "In other words" else c("The group is currently consisting of", "", core, "", "plus Old Oak up to May 2019."),
+               file.path(top, "doc", "AUTHORS"))
   }
   for (p in names(r_code)) {
     dir.create(file.path(lib, p, "R"), recursive = TRUE, showWarnings = FALSE)

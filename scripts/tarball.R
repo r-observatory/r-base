@@ -1,5 +1,5 @@
 # What one release tarball says: its base packages, the recommended packages
-# it ships and the packages R attaches at start-up.
+# it ships, the packages R attaches at start-up, and the members of R Core.
 
 # The four packages that ship together in the VR bundle.
 VR_PACKAGES <- c("MASS", "class", "nnet", "spatial")
@@ -96,6 +96,18 @@ common_defaults <- function(lines) {
   if (length(dp)) return(quoted_names(dp))
   req <- regmatches(text, gregexpr("require\\(\\s*\"[^\"]+\"", text, useBytes = TRUE))[[1]]
   quoted_names(req)
+}
+
+# The members of R Core that the AUTHORS of a release, 1.2.0 or later, lists as current.
+read_core <- function(path) {
+  members <- list_members(path)
+  file <- members[grepl("^(doc/)?AUTHORS$", member_path(members))]
+  if (length(file) != 1L) stop("it has no AUTHORS, or more than one", call. = FALSE)
+  exdir <- tempfile("tarball")
+  dir.create(exdir)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+  people <- parse_authors_file(readLines(extract_members(path, file, exdir), encoding = "UTF-8", warn = FALSE))
+  people$name[people$status == "current"]
 }
 
 # One release's packages, recommended packages and attached packages. A tarball that
