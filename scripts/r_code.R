@@ -6,7 +6,7 @@
 # platform whose name begins with a letter or a digit. mac and aqua are of old releases.
 R_FILE <- "^R/((unix|windows|mac|aqua)/)?[A-Za-z0-9][^/]*\\.[RrSsq]$"
 
-# R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name R code after its function, with no extension
+# R 0.49 and 0.60.0 to 0.61.3 name R code after its function, with no extension
 # (R/abline), and 0.49 keeps it in funs/. In a package folder where no file has the
 # extension, move the files to R/ and add it.
 # @return the names R gave the files, named by their new ones; none in any other release.

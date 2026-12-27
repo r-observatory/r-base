@@ -51,6 +51,16 @@ test_that("a failed download filled in a later run gives the same tables", {
                                   list(world(download_fails = RELEASES[3])), list(world())))
 })
 
+test_that("a release added to the list later gives the same tables", {
+  # The fixture's dates are those r-hub would give.
+  dates <- sprintf("2020-01-%02d", seq_along(RELEASES))
+  for (i in seq_along(RELEASES)) {
+    late <- function(...) world(not_in_rhub = RELEASES[i], ..., env = parent.frame())
+    line <- fake_extra_releases(RELEASES[i], dates[i])
+    expect_same_tables(tables_after(list(late()), list(late(extra_releases = line))), label = RELEASES[i])
+  }
+})
+
 test_that("a failed analyser run and a re-read give the same tables", {
   for (v in RELEASES) {
     expect_same_tables(tables_after(list(world(analyzer_fails = v)), list(world(), reread = v)), label = v)

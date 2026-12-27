@@ -72,6 +72,36 @@ test_that("r-hub's short names (1.3) match the tarball's full name (1.3.0)", {
   expect_identical(got$seq, 1:3)
 })
 
+test_that("a release that r-hub's list lacks comes from the file, at its place and with its date there", {
+  listing <- data.frame(r_version = c("0.60.0", "0.60.1", "0.61.0", "0.99.0a"),
+                        tarball = c("R-0.60.0.tgz", "R-0.60.1.tgz", "R-0.61.0.tgz", "R-0.99.0a.tgz"))
+  rhub <- list(list(version = "0.60", date = "1997-12-04T00:00:00Z"),
+               list(version = "0.61.0", date = "1997-12-21T00:00:00Z"))
+  extra <- fake_extra_releases(c("0.60.1", "0.61", "0.60.9"), c("1997-12-07", "1999-01-01", "1998-01-01"))
+  expect_identical(r_releases(listing, rhub)$r_version, c("0.60.0", "0.61.0"))
+  got <- r_releases(listing, rhub, extra)
+  expect_identical(got$r_version, c("0.60.0", "0.60.1", "0.61.0"))
+  expect_identical(got$tarball[2], "R-0.60.1.tgz")
+  # r-hub's date counts for a version that both have.
+  expect_identical(got$released, c("1997-12-04", "1997-12-07", "1997-12-21"))
+  expect_identical(got$seq, 1:3)
+  # A line for a version r-hub lists is not looked at, whether CRAN has its tarball or not.
+  expect_identical(extra_without_tarball(extra, listing, rhub), "0.60.9")
+  expect_identical(extra_without_tarball(extra[1:2, ], listing[1:2, ], rhub), character())
+  expect_identical(extra_without_tarball(extra[0, ], listing, rhub), character())
+})
+
+test_that("the file of further releases gives each a version, a day and where the day comes from", {
+  a <- extra_releases("../../data/extra-releases.tsv")
+  expect_identical(names(a), c("r_version", "released", "source"))
+  expect_true("0.60.1" %in% a$r_version)
+  expect_true(all(is_release_version(a$r_version)))
+  expect_false(anyDuplicated(numeric_version(a$r_version)) > 0)
+  expect_match(a$released, "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+  expect_false(anyNA(as.Date(a$released)))
+  expect_true(all(nzchar(a$source)))
+})
+
 rhub_of <- function(...) lapply(c(...), function(v) list(version = v, date = "2020-01-01T00:00:00Z"))
 
 test_that("an r-hub list with no release in it is an error, not an empty history", {

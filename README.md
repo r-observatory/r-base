@@ -6,7 +6,8 @@ to R's sources, and the code of R's own packages. It publishes them as
 `r-base.db` on the rolling `current` release of this repository, which the
 R Observatory data merge reads.
 
-The releases come from the source tarballs on CRAN, from R 0.49 (April 1997) on. The
+The releases come from the source tarballs on CRAN, from R 0.49 (April 1997) on, and their
+dates from [r-hub's list of R versions](https://api.r-hub.io/rversions/r-versions). The
 commits come from [wch/r-source](https://github.com/wch/r-source), the GitHub mirror of
 R's Subversion trunk, and R Core from the file `doc/AUTHORS` there.
 
@@ -142,8 +143,8 @@ columns are NULL for a release that an older analyzer read (see
 wrong before.
 
 `FIRST_ANALYSED` in `scripts/config.R` is the oldest release whose every base package
-reads. It is 0.49, R's first release: analyzer 0.5.2 read every base package of all 146
-releases up to 4.6.2, with no failures. Releases before `FIRST_ANALYSED` would get release
+reads. It is 0.49, the first release here: analyzer 0.5.2 read every base package of the 146
+releases listed then, up to 4.6.2, with no failures, and 0.5.5 those of 0.60.1. Releases before `FIRST_ANALYSED` would get release
 rows but no code rows; none do today.
 
 ## The daily run
@@ -242,6 +243,22 @@ start it again.
 The order in which releases are read, failures on the way and later repairs make no difference
 to the tables. Only `read_at` and the numbers in `content_id` depend on them.
 
+### The list of releases
+
+A release is a tarball in CRAN's folders `R-0` to `R-4` (and those of later major versions) whose
+version is digits and dots only, and that r-hub's list has too. So alphas (0.50-a1, 0.50-a4) and
+second issues of a release (0.99.0a, 2.15.1-w, 3.2.4-revised) are left out.
+
+`data/extra-releases.tsv` adds the releases that are on CRAN and not in r-hub's list, with the day
+and where the day comes from. In December 2026 that is only 0.60.1.
+
+- To add one, add its line. The next normal run reads it, wherever it is in the history, moves
+  `seq` of the later ones and compares the exports of the one after it again. No `reread` is needed.
+- When r-hub's list has the version too, its line is ignored and can go.
+- When CRAN has no such tarball, the line does nothing, and the run warns and goes on.
+- A line that has been read has to stay for as long as r-hub's list lacks the version. Without it, a
+  stored release would be missing from the list, and the run stops.
+
 ### When a run stops
 
 A stopped run is red and publishes nothing, and the job summary says why. The published files
@@ -252,8 +269,7 @@ stops when:
   means there is none and starts the history; so does a release without `r-base.db`.
 - The published database or manifest cannot be downloaded whole.
 - The list of R's releases is short: a CRAN folder lists no R tarball, r-hub's list is empty, or
-  a release already stored is missing. The message names it. The folders read are `R-0` to `R-4`
-  and any later major version r-hub lists.
+  a release already stored is missing. The message names it.
 - `reread` names something that is not a listed release.
 - A release could not be read again (see above).
 - The new database has fewer releases than the published manifest counts. To start the history
@@ -325,7 +341,7 @@ pipeline state, like `rbase_read_state`.
 
 ### The oldest releases
 
-R 0.49, 0.60.0 and 0.61.0 to 0.61.3 name the files of base's R code without an extension
+R 0.49 and 0.60.0 to 0.61.3 name the files of base's R code without an extension
 (`R/abline`; `funs/abline` in 0.49), so the analyser would not see them. They get one in the
 copy it reads. `rbase_functions.file` has the name R gave the file.
 

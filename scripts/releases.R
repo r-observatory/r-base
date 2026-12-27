@@ -1,4 +1,5 @@
-# R's releases: the tarballs CRAN lists, restricted to the versions r-hub knows.
+# R's releases: the tarballs CRAN lists, restricted to the versions r-hub knows and the few
+# that its list lacks, in data/extra-releases.tsv.
 
 RHUB_VERSIONS_URL <- "https://api.r-hub.io/rversions/r-versions"
 
@@ -37,13 +38,26 @@ release_majors <- function(rhub) {
   sort(union(0:4, as.integer(sub("\\..*$", "", rhub_releases(rhub)$versions))))
 }
 
-# Listed tarballs that r-hub dates, oldest first by version number. r-hub drops the
-# final ".0" of early releases ("1.3"), so versions match by number, and r_version
-# stays the tarball's own name ("1.3.0").
-r_releases <- function(listing, rhub) {
+# The releases on CRAN that r-hub's list lacks: data.frame(r_version, released, source), the
+# source being where the day comes from.
+extra_releases <- function(path = "data/extra-releases.tsv") {
+  utils::read.delim(path, quote = "", colClasses = "character", encoding = "UTF-8")
+}
+
+# The versions in `extra` that neither r-hub nor CRAN has, whose lines do nothing.
+extra_without_tarball <- function(extra, listing, rhub) {
+  known <- c(rhub_releases(rhub)$versions, listing$r_version[is_release_version(listing$r_version)])
+  Filter(function(v) !any(numeric_version(known) == numeric_version(v)), extra$r_version)
+}
+
+# Listed tarballs that r-hub or `extra` dates, oldest first by version number. r-hub drops
+# the final ".0" of early releases ("1.3"), so versions match by number, and r_version
+# stays the tarball's own name ("1.3.0"). r-hub comes first, so its date counts when both
+# have a version.
+r_releases <- function(listing, rhub, extra = NULL) {
   known <- rhub_releases(rhub)
-  versions <- known$versions
-  dates <- known$dates
+  versions <- c(known$versions, extra$r_version)
+  dates <- c(known$dates, extra$released)
   keep <- is_release_version(listing$r_version)
   out <- listing[keep, , drop = FALSE]
   at <- vapply(out$r_version, function(v) {

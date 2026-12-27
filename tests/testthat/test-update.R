@@ -328,6 +328,50 @@ test_that("an empty list from r-hub, or no release on both lists, stops the run"
   expect_error(run_day(io, withr::local_tempdir()), "no release")
 })
 
+test_that("a normal run takes in a release that r-hub's list lacks, and counts the one after it again", {
+  release <- withr::local_tempdir()
+  io <- function(extra = fake_extra_releases(), env = parent.frame()) {
+    fake_io(releases = c("0.60.0", "0.60.1", "0.61.0", "0.61.1"), packages = "base", not_in_rhub = "0.60.1",
+            exports = list("0.60.0" = c("a", "b"), "0.60.1" = c("a", "b", "c"), "0.61.0" = c("a", "c", "d"),
+                           "0.61.1" = c("a", "c", "d")),
+            extra_releases = extra, env = env)
+  }
+  history <- function() {
+    query(release, "SELECT r_version, seq, released, exports_added AS added, exports_removed AS removed
+                    FROM rbase_releases LEFT JOIN rbase_api_history ON version = r_version ORDER BY seq")
+  }
+  run_day(io(), release)
+  expect_identical(history()$r_version, c("0.60.0", "0.61.0", "0.61.1"))
+  expect_identical(history()$added, c(NA, '["c","d"]', "[]"))
+
+  line <- fake_extra_releases("0.60.1", "1997-12-07")
+  taken <- io(line)
+  got <- run_day(taken, release)
+  expect_identical(got, list(changed = TRUE, remaining = 0L, notes = character()))
+  expect_identical(taken$downloaded(), "R-0.60.1.tar.gz")
+  expect_identical(history(), data.frame(
+    r_version = c("0.60.0", "0.60.1", "0.61.0", "0.61.1"), seq = 1:4,
+    released = c("2020-01-01", "1997-12-07", "2020-01-03", "2020-01-04"),
+    added = c(NA, '["c"]', '["d"]', "[]"), removed = c(NA, "[]", '["b"]', "[]")))
+  expect_false(run_day(io(line), release)$changed)
+  # Once it is stored, the line has to stay, like any release on the list.
+  expect_error(run_day(io(), release), "data/extra-releases.tsv.*R 0.60.1$")
+})
+
+test_that("a further release whose tarball is not on CRAN is a warning, and the run goes on", {
+  release <- withr::local_tempdir()
+  io <- function(env = parent.frame()) {
+    fake_io(releases = "4.0.0", extra_releases = fake_extra_releases(c("4.0.0", "0.60.9"), "1997-12-07"), env = env)
+  }
+  expect_output(got <- run_day(io(), release), "::warning::data/extra-releases.tsv: .*R 0.60.9", fixed = FALSE)
+  expect_true(got$changed)
+  expect_length(got$notes, 1L)
+  expect_match(got$notes, "no tarball of R 0.60.9")
+  expect_identical(query(release, "SELECT r_version, released FROM rbase_releases"),
+                   data.frame(r_version = "4.0.0", released = "2020-01-01"))
+  expect_output(expect_false(run_day(io(), release)$changed), "::warning::")
+})
+
 test_that("CRAN's folders are asked for by the major versions r-hub lists", {
   io <- fake_io(releases = c("4.6.2", "5.0.0"))
   release <- withr::local_tempdir()
