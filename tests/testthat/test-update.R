@@ -58,7 +58,9 @@ test_that("R Core, the accounts and the packages' authors are written", {
   core <- query(out, "SELECT name, status FROM rbase_core_members ORDER BY name")
   expect_identical(core$status[core$name %in% c("Alice Smith", "Bob Jones")], c("current", "current"))
   expect_identical(sum(core$status == "former"), 2L)
-  expect_identical(query(out, "SELECT account FROM rbase_accounts")$account, "ripley")
+  expect_identical(query(out, "SELECT * FROM rbase_accounts"),
+                   data.frame(account = c("ripley", "alice", "root"), name = c("Brian Ripley", "Alice Smith", NA),
+                              shared = c(0L, 0L, 1L)))
   expect_true("R Core Team" %in% query(out, "SELECT given FROM rbase_authors")$given)
 })
 

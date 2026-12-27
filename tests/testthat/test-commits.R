@@ -51,11 +51,20 @@ test_that("a commit on a branch, merged into trunk, is dropped and counted", {
   expect_identical(attr(parse_git_log(branch), "dropped"), 1L)
 })
 
-test_that("every account in the table says which of R's files confirms its name", {
-  a <- utils::read.delim("../../data/accounts.tsv", stringsAsFactors = FALSE)
-  expect_identical(names(a), c("account", "name", "evidence"))
+test_that("every account in the table says what in R's sources confirms its name", {
+  path <- "../../data/accounts.tsv"
+  a <- utils::read.delim(path, quote = "", colClasses = "character")
+  expect_identical(names(a), c("account", "name", "shared", "evidence"))
   expect_true(all(nzchar(a$evidence)))
+  expect_false(any(grepl("@", a$evidence, fixed = TRUE)))
   expect_false(anyDuplicated(a$account) > 0)
+  expect_true(all(a$shared %in% c("0", "1")))
+
+  got <- account_names(path)
+  expect_identical(names(got), c("account", "name", "shared"))
+  # A shared account is nobody's, and one whose owner is not known has no name.
+  expect_true(all(is.na(got$name[got$shared == 1L])))
+  expect_identical(got$account[is.na(got$name) & got$shared == 0L], "mike")
 })
 
 # A small svn-style history as git-svn leaves it, served over file:// (a plain path

@@ -1,0 +1,14 @@
+# People who asked not to be listed as credited in R's commits.
+#
+# One name per line, as the commits write it: first and last name. A line that starts
+# with # is a comment. Another way of writing the name needs its own line, unless
+# data/credit-names.tsv already has it.
+#
+# The next daily run leaves the person out of rbase_commit_credits and writes
+# [name removed] for the name in every subject in rbase_commits, also in the rows
+# published before. The run after a name is added publishes by itself.
+#
+# This file is public, and so is its history. R's own log, on svn.r-project.org and
+# GitHub, keeps the name.
+#
+# Taking a line out again does not bring the name back: see the README.

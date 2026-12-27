@@ -69,10 +69,11 @@ For R's own packages together with CRAN and Bioconductor, use
 | `rbase_package_releases` | base package in a release | `package`, `r_version` |
 | `rbase_recommended` | recommended package in a release, with its version | `r_version`, `package` |
 | `rbase_authors` | person credited by a base package in the newest release | none |
-| `rbase_core_members` | current or former member of R Core | `name` |
+| `rbase_core_members` | current or former member of R Core, with the first release that lists them | `name` |
 | `rbase_commits` | commit to R's trunk | `revision` |
 | `rbase_commit_packages` | base package a commit touched | `revision`, `package` |
-| `rbase_accounts` | commit account whose owner is known from R's sources | `account` |
+| `rbase_commit_credits` | person credited in the subject of a commit | `revision`, `name` |
+| `rbase_accounts` | commit account, with its owner where R's sources tell | `account` |
 | `rbase_code_summary` | base package in a release, with its code metrics | `package`, `version` |
 | `rbase_api_history` | base package in a release, with the exports added and removed | `package`, `version` |
 | `rbase_functions` | function in a base package in a release (R, C and Fortran) | none |
@@ -84,7 +85,8 @@ For R's own packages together with CRAN and Bioconductor, use
 | `data_dictionary` | table or column, with what it means | `table_name`, `column_name` |
 
 `rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
-`rbase_read_state`, `rbase_attached` and `rbase_offered` are the pipeline's own state.
+`rbase_read_state`, `rbase_attached`, `rbase_offered` and `rbase_core_listed` are the pipeline's
+own state.
 
 ## What to know before you use it
 
@@ -98,7 +100,13 @@ For R's own packages together with CRAN and Bioconductor, use
 - `rbase_commits` covers R's trunk from September 1997, not the release branches. More than half
   of its commits touch none of the 14 packages, and so have no row in `rbase_commit_packages`.
 - `account` is the Subversion account that made the commit, which need not be the author of the
-  change. `rbase_accounts` names only 7 of the accounts.
+  change. `rbase_accounts` names the owner of 31 of the 36 accounts. Four are shared or technical
+  (`shared` is 1), and nothing in R's sources says whose the last one, `mike`, is.
+- `rbase_commit_credits` has the people that a commit's subject credits, such as "thanks to Jane
+  Doe". A program finds them, so some are missing. See [Credits in commits](#credits-in-commits).
+- In `rbase_core_members`, `first_released` is the date of the first release that lists a member. It
+  is not the day they joined, which no list says.
+- E-mail addresses of people are taken out of `subject`.
 
 ## Updates
 
@@ -143,8 +151,9 @@ see the guard job), in three steps:
 
 1. `scripts/prior.R` fetches the published `r-base.db` and `manifest.json` from the rolling
    `current` release.
-2. `scripts/update.R` brings R Core (`rbase_core_members`), the accounts and the commits up to
-   date, then reads the releases that have no `rbase_read_state` row, oldest first, at most 40.
+2. `scripts/update.R` brings the accounts and the commits up to date, then reads the releases that
+   have no `rbase_read_state` row, oldest first, at most 40. Last it writes R Core
+   (`rbase_core_members`) and the credits (`rbase_commit_credits`) anew, from what is stored.
 3. `scripts/publish.R` publishes `manifest.json` on every run, and `r-base.db` when it changed.
 
 Per-release rows (`rbase_releases`, `rbase_package_releases`, `rbase_recommended`) accumulate
@@ -365,6 +374,51 @@ sqlite3 r-base.db "SELECT group_concat(version, ' ') FROM (SELECT DISTINCT versi
 ```
 
 One run can read them all. A release with a script that can't be run stays in the list.
+
+### Accounts
+
+`data/accounts.tsv` says who owns each account that commits to R, with the evidence from R's own
+sources: the member list of an older release, which gave addresses, a copyright notice, or a commit
+in which the account changes its owner's entry. Twelve are settled by the name alone: only one
+member of R Core fits it, and the first commit is close to the change that added them, or later. A
+shared or technical account has `shared` 1 and no name. An account nobody can be found for has no
+name either.
+
+The job summary names an account that commits and is not in the file. Add a line for it.
+
+### Credits in commits
+
+`scripts/credits.R` reads the subjects in `rbase_commits`. A first and last name counts when it
+follows words that give credit: "thanks to", "from", "with", or "by", also after a word that says
+what for, such as "reported by" or "patch from". In a list, each name counts. Initials alone, one
+name alone and names in other places don't. A person who was a member of R Core at the time of the
+commit is left out. That is from the first release that lists them, or from the first commit of
+their own account if that is earlier, to the month they left.
+
+The table is made anew from all stored subjects in every run, so a change to the rule or to the
+files below also reaches the old rows. The next run publishes it. Nothing has to be read again.
+
+- `data/credit-names.tsv` corrects what the rule finds: `found` is the name in the subject and
+  `name` the one to store. It is empty when `found` is no person. Every name found up to
+  December 2026 was looked at. A new name is taken as the rule finds it, and the job summary
+  lists it, with the subject, for a week. If it is wrong, add a line to the file.
+- `data/not-listed.txt` names the people who asked not to be listed. They are left out of
+  `rbase_commit_credits`, and `[name removed]` stands for the name in `rbase_commits.subject`. The
+  file is public, and says so. Taking a name out of it does not bring the name back in the
+  subjects, whose text is no longer stored. That needs the whole log read again, which a run does
+  only when `rbase_commits` is empty.
+
+An e-mail address is taken out before a subject is stored. One in brackets behind a name goes with
+its brackets, and `[address removed]` stands for any other. Code such as `x@Dim`, `@param` or
+`Authors@R` stays, and so does `R-core@...`.
+
+### Since when somebody is listed
+
+R has said in every release from 0.60.0 (December 1997) on who is in R Core: in its README up to
+1.1.1, and in AUTHORS from 1.2.0. `data/core-lists.tsv` has the first and the last release up to
+4.6.2 that lists each member. Newer releases are added when they are read, in `rbase_core_listed`.
+`on_first_list` marks the nine people on the list of 0.60.0. That README says that the group
+exists since mid-1997, so "since 1997 or before" holds for them.
 
 ### Other tables
 

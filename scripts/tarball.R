@@ -1,5 +1,5 @@
 # What one release tarball says: its base packages, the recommended packages
-# it ships and the packages R attaches at start-up.
+# it ships, the packages R attaches at start-up and the members of R Core.
 
 # The four packages that ship together in the VR bundle.
 VR_PACKAGES <- c("MASS", "class", "nnet", "spatial")
@@ -98,9 +98,10 @@ common_defaults <- function(lines) {
   quoted_names(req)
 }
 
-# One release's packages, recommended packages and attached packages. A tarball that
-# cannot be read whole, or holds no base package, is an error, so the release is left
-# for the next run instead of being stored with what could be read.
+# One release's packages, recommended packages, attached packages and members of R Core;
+# a release before 1.2.0 has no AUTHORS, and gives none. A tarball that cannot be read
+# whole, or holds no base package, is an error, so the release is left for the next run
+# instead of being stored with what could be read.
 read_tarball <- function(path, r_version, recommended_path = NA) {
   members <- list_members(path)
   inner <- member_path(members)
@@ -150,8 +151,14 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
     rec_files <- c(rec_files, basename(list_members(recommended_path)))
   }
   rec <- recommended_from_names(rec_files, r_version)
+
+  core <- character()
+  for (file in extract_members(path, members[grepl("^(doc/)?AUTHORS$", inner)], exdir)) {
+    people <- parse_authors_file(readLines(file, encoding = "UTF-8", warn = FALSE))
+    core <- people$name[people$status == "current"]
+  }
   list(packages = packages, recommended = rec$recommended, attached = attached,
-       bundled = rec$bundled)
+       bundled = rec$bundled, core = core)
 }
 
 # The tables the site reads. `reads` are read_tarball() results, one per row of

@@ -14,10 +14,11 @@ UPDATE_DB <- "r-base.db"
 UPDATE_MANIFEST <- "manifest.json"
 
 # The tables this script owns. The copied writers create the code, dataset and
-# text tables. Two are pipeline state, like rbase_read_state: rbase_attached, the
+# text tables. Three are pipeline state, like rbase_read_state: rbase_attached, the
 # packages each release attaches at start-up, kept so rbase_packages can be rebuilt
-# from the stored releases; and rbase_offered, the names a package offers in a
-# release as a JSON array, which compare_exports() reads.
+# from the stored releases; rbase_offered, the names a package offers in a release as
+# a JSON array, which compare_exports() reads; and rbase_core_listed, the members of R
+# Core each release lists, which members_listed() reads.
 ensure_update_tables <- function(con) {
   for (sql in c(
     'CREATE TABLE IF NOT EXISTS rbase_releases (r_version TEXT NOT NULL PRIMARY KEY,
@@ -39,13 +40,26 @@ ensure_update_tables <- function(con) {
        role TEXT, comment TEXT)',
     'CREATE TABLE IF NOT EXISTS rbase_core_members (name TEXT NOT NULL, given TEXT, family TEXT,
        status TEXT, "left" TEXT)',
+    'CREATE TABLE IF NOT EXISTS rbase_core_listed (r_version TEXT NOT NULL,
+       name TEXT NOT NULL, PRIMARY KEY (r_version, name))',
     'CREATE TABLE IF NOT EXISTS rbase_accounts (account TEXT NOT NULL PRIMARY KEY, name TEXT)',
     'CREATE TABLE IF NOT EXISTS rbase_commits (revision INTEGER NOT NULL PRIMARY KEY,
        sha TEXT, committed_at TEXT, account TEXT, subject TEXT)',
     'CREATE TABLE IF NOT EXISTS rbase_commit_packages (revision INTEGER NOT NULL,
-       package TEXT NOT NULL, PRIMARY KEY (revision, package))')) {
+       package TEXT NOT NULL, PRIMARY KEY (revision, package))',
+    'CREATE TABLE IF NOT EXISTS rbase_commit_credits (revision INTEGER NOT NULL,
+       name TEXT NOT NULL, words TEXT, PRIMARY KEY (revision, name))')) {
     DBI::dbExecute(con, sql)
   }
+  # Added later, so a database published before lacks them.
+  add <- function(table, columns) {
+    for (col in setdiff(names(columns), DBI::dbListFields(con, table))) {
+      DBI::dbExecute(con, sprintf("ALTER TABLE %s ADD COLUMN %s %s", table, col, columns[[col]]))
+    }
+  }
+  add("rbase_core_members", c(first_r_version = "TEXT", first_released = "TEXT", last_r_version = "TEXT",
+                              last_released = "TEXT", on_first_list = "INTEGER"))
+  add("rbase_accounts", c(shared = "INTEGER"))
   invisible(NULL)
 }
 
@@ -81,6 +95,21 @@ upsert_commits <- function(con, commits, touched) {
     }
   })
   invisible(NULL)
+}
+
+# Clean the subjects stored by earlier runs too, which had other rules or a shorter list of
+# people left out.
+# @return whether any was changed.
+clean_stored_subjects <- function(con, clean) {
+  stored <- DBI::dbGetQuery(con, "SELECT revision, subject FROM rbase_commits")
+  now <- clean(stored$subject)
+  changed <- which(now != stored$subject)
+  if (length(changed)) {
+    DBI::dbWithTransaction(con, DBI::dbExecute(
+      con, "UPDATE rbase_commits SET subject = ? WHERE revision = ?",
+      params = list(now[changed], stored$revision[changed])))
+  }
+  length(changed) > 0L
 }
 
 # The commits run's start: a week before the newest stored one, or NULL for all history.
@@ -261,16 +290,31 @@ rebuild_from_releases <- function(con) {
   invisible(NULL)
 }
 
+# Rewrite R Core and the credits, which need the releases and the commits stored.
+write_people <- function(con, members, files, releases) {
+  listed <- DBI::dbGetQuery(con, "SELECT r_version, name FROM rbase_core_listed")
+  members <- members_listed(members, files$core_lists, listed, releases)
+  first_commits <- DBI::dbGetQuery(con, "SELECT a.name, MIN(c.committed_at) AS date FROM rbase_accounts a
+                                         JOIN rbase_commits c ON c.account = a.account
+                                         WHERE a.name IS NOT NULL GROUP BY a.name")
+  commits <- DBI::dbGetQuery(con, "SELECT revision, committed_at, subject FROM rbase_commits ORDER BY revision")
+  credits <- commit_credits(commits, files$corrections, core_terms(members, first_commits))
+  DBI::dbWithTransaction(con, {
+    replace_table(con, "rbase_core_members", members)
+    replace_table(con, "rbase_commit_credits", credits)
+  })
+  invisible(NULL)
+}
+
 # What decides whether the database is worth publishing: the tables rewritten
-# every run, and how many commits there are. Read state is left out; it changes
-# only when a release is read, and that counts on its own.
+# every run, the subjects of the commits, and how many packages they touched. Read
+# state is left out; it changes only when a release is read, and that counts on its own.
 change_snapshot <- function(con) {
   read <- function(t) DBI::dbGetQuery(con, sprintf("SELECT * FROM %s ORDER BY rowid", t))
   c(lapply(c("rbase_releases", "rbase_package_releases", "rbase_recommended", "rbase_packages",
-             "rbase_authors", "rbase_core_members", "rbase_accounts"), read),
-    lapply(c("rbase_commits", "rbase_commit_packages"), function(t) {
-      DBI::dbGetQuery(con, sprintf("SELECT COUNT(*) AS n FROM %s", t))$n
-    }))
+             "rbase_authors", "rbase_core_members", "rbase_accounts", "rbase_commit_credits"), read),
+    DBI::dbGetQuery(con, "SELECT subject FROM rbase_commits ORDER BY revision"),
+    DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_commit_packages"))
 }
 
 # Stop when today's list is short: it holds no release, or lacks one that is stored.
@@ -293,8 +337,9 @@ check_release_list <- function(con, releases) {
 #' @param io list of functions the run reads the outside world through, so tests can
 #'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
 #'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
-#'   and optionally accounts() (default account_names()), pause(n), the wait after a
-#'   download's n-th failure, and dictionary(), the rows of data_dictionary (default none).
+#'   and optionally accounts() (default account_names()), people() (default people_files()),
+#'   pause(n), the wait after a download's n-th failure, and dictionary(), the rows of
+#'   data_dictionary (default none).
 #' @param out_dir where the published r-base.db and manifest.json are (if any) and
 #'   where this run's are left.
 #' @param budget_releases the most releases to read this run.
@@ -329,10 +374,15 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
     stop("asked to read again, and not in the list of releases: ", paste(unknown, collapse = ", "))
   }
   members <- parse_authors_file(io$authors_text())
-  replace_table(con, "rbase_core_members", members[, c("name", "given", "family", "status", "left")])
   accounts <- if (!is.null(io$accounts)) io$accounts() else account_names()
-  replace_table(con, "rbase_accounts", accounts[, c("account", "name")])
+  replace_table(con, "rbase_accounts", accounts[, c("account", "name", "shared")])
+  people <- if (!is.null(io$people)) io$people() else people_files()
+  left_out <- all_spellings(people$left_out, people$corrections)
+  clean <- function(text) without_names(without_addresses(text), left_out)
+  # The stored ones first: the commits of the last week come again, and replace theirs.
+  cleaned <- clean_stored_subjects(con, clean)
   got <- io$commits(commits_since(con))
+  got$commits$subject <- clean(got$commits$subject)
   upsert_commits(con, got$commits, got$touched)
 
   # r_releases numbers the full list; keep stored releases in step.
@@ -389,6 +439,9 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   if (length(failed)) stop_unread(failed, because)
 
   rebuild_from_releases(con)
+  write_people(con, members, people, releases)
+  # SQLite keeps an old text in the space its row leaves, so write the file anew.
+  if (cleaned) DBI::dbExecute(con, "VACUUM")
   compared <- compare_exports(con, releases$r_version, around = pending)
   remaining <- length(unread())
   failures <- analyser_failures(con)
@@ -484,6 +537,9 @@ store_release <- function(con, io, rel, got) {
     replace_releases(con, "rbase_attached", if (length(got$read$attached)) {
       data.frame(r_version = v, package = unique(got$read$attached), stringsAsFactors = FALSE)
     }, v)
+    replace_releases(con, "rbase_core_listed", if (length(got$read$core)) {
+      data.frame(r_version = v, name = got$read$core)
+    }, v)
   })
   write_read_state(con, state[, .READ_STATE_COLS])
   now <- newest_code(con)
@@ -549,6 +605,33 @@ write_summary <- function(path, out_dir, remaining) {
                  "", "```", sprintf("R %s: %s", failures$r_version, one_line(failures$outcome)), "```")
 }
 
+# Say in the job summary what a person has to look at: who is credited for the first time in
+# the week before the newest commit, so that a wrong name is seen, and the accounts that
+# data/accounts.tsv does not have.
+summarise_people <- function(path, out_dir) {
+  db <- file.path(out_dir, UPDATE_DB)
+  if (!file.exists(db)) return(invisible(NULL))
+  con <- DBI::dbConnect(RSQLite::SQLite(), db, flags = RSQLite::SQLITE_RO)
+  on.exit(DBI::dbDisconnect(con), add = TRUE)
+  # SQLite takes `subject` from the row that MIN() found.
+  first <- DBI::dbGetQuery(con, "SELECT k.name, MIN(k.revision) AS revision, c.committed_at, c.subject
+                                 FROM rbase_commit_credits k JOIN rbase_commits c ON c.revision = k.revision
+                                 GROUP BY k.name ORDER BY k.name")
+  first <- first[as.Date(substr(first$committed_at, 1, 10)) > commits_since(con), ]
+  if (nrow(first)) {
+    add_to_summary(path, "", paste("Credited for the first time in the last week. If one is no person, or a person who",
+                                   "has another spelling here, add a line to data/credit-names.tsv."),
+                   "", "```", one_line(sprintf("%s: r%d, %s", first$name, first$revision, first$subject)), "```")
+  }
+  unknown <- DBI::dbGetQuery(con, "SELECT DISTINCT account FROM rbase_commits
+                                   WHERE account NOT IN (SELECT account FROM rbase_accounts) ORDER BY account")$account
+  if (length(unknown)) {
+    add_to_summary(path, "", paste("Accounts that are not in data/accounts.tsv:",
+                                   one_line(paste(unknown, collapse = ", "))))
+  }
+  invisible(NULL)
+}
+
 # Download a file, or leave none: download.file() only warns when fewer bytes came than
 # the server promised.
 download_whole <- function(url, dest) {
@@ -578,7 +661,7 @@ real_io <- function() {
 }
 
 if (sys.nframe() == 0L) {
-  for (f in c("config", "helpers", "releases", "tarball", "people", "commits", "context", "binary")) {
+  for (f in c("config", "helpers", "releases", "tarball", "people", "credits", "commits", "context", "binary")) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
@@ -591,5 +674,6 @@ if (sys.nframe() == 0L) {
     res <- run_update(real_io(), out, reread = split_versions(Sys.getenv("REREAD")))
     cat(sprintf("changed: %s; releases left to read: %d\n", res$changed, res$remaining))
     write_summary(summary_path, out, res$remaining)
+    summarise_people(summary_path, out)
   }))
 }

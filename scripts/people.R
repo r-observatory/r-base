@@ -1,7 +1,11 @@
-# The people behind R: R Core from doc/AUTHORS, and the authors each base
-# package names in its DESCRIPTION.
+# The people behind R: R Core from doc/AUTHORS, since when releases list each member,
+# and the authors each base package names in its DESCRIPTION.
 
 AUTHORS_URL <- "https://raw.githubusercontent.com/wch/r-source/trunk/doc/AUTHORS"
+
+# The oldest release that says who is in R Core, of December 1997. Its README names the group
+# that has had write access "since mid-1997".
+FIRST_CORE_LIST <- "0.60.0"
 
 # Family names of two words, which the split at the last space would break.
 TWO_WORD_FAMILIES <- c("Temple Lang")
@@ -28,7 +32,8 @@ people_frame <- function(name, status, left) {
 }
 
 parse_authors_file <- function(text) {
-  lines <- trimws(unlist(strsplit(paste(text, collapse = "\n"), "\n", fixed = TRUE)))
+  # Up to R 2.10.1 each name has an address behind it, in <>.
+  lines <- trimws(gsub("<[^>]*>", "", unlist(strsplit(paste(text, collapse = "\n"), "\n", fixed = TRUE))))
   start <- grep("currently consisting of", lines, fixed = TRUE)
   if (length(start) != 1) stop("doc/AUTHORS no longer says who is 'currently consisting of'")
   rest <- lines[-seq_len(start)]
@@ -56,6 +61,49 @@ parse_authors_file <- function(text) {
 
   rbind(people_frame(current, "current", NA_character_),
         people_frame(sub(date, "\\1", entries), "former", left))
+}
+
+# The first and last release up to R 4.6.2 that lists each member: the README up to 1.1.1,
+# AUTHORS from 1.2.0 on. Newer releases are in rbase_core_listed.
+core_lists <- function(path = "data/core-lists.tsv") {
+  utils::read.delim(path, quote = "", colClasses = "character")
+}
+
+#' Which releases list each member of R Core.
+#'
+#' @param members data.frame with name and status, as parse_authors_file() gives.
+#' @param lists core_lists().
+#' @param listed data.frame(r_version, name), the members in the releases read.
+#' @param releases data.frame(r_version, released).
+#' @return members with first_r_version and first_released, the first release that lists
+#'   them; last_r_version and last_released, the last one, for former members; and
+#'   on_first_list, 1 when FIRST_CORE_LIST names them.
+members_listed <- function(members, lists, listed, releases) {
+  known <- data.frame(name = c(lists$name, lists$name, listed$name),
+                      r_version = c(lists$first_release, lists$last_release, listed$r_version))
+  known <- known[known$r_version %in% releases$r_version, ]
+  known <- known[order(numeric_version(known$r_version)), ]
+  released <- function(version) releases$released[match(version, releases$r_version)]
+  members$first_r_version <- known$r_version[match(members$name, known$name)]
+  members$first_released <- released(members$first_r_version)
+  known <- known[rev(seq_len(nrow(known))), ]
+  members$last_r_version <- ifelse(members$status == "former", known$r_version[match(members$name, known$name)], NA)
+  members$last_released <- released(members$last_r_version)
+  members$on_first_list <- as.integer(members$first_r_version %in% FIRST_CORE_LIST)
+  members
+}
+
+#' When each member was one: from the first release that lists them, or their first commit
+#' when that is earlier.
+#'
+#' @param members members_listed().
+#' @param first_commits data.frame(name, date), one row per owner of an account.
+#' @return data.frame(name, from, left): from is a day, "" for who was on the first list, and
+#'   NA when nothing says it yet; left is the month they left, or NA.
+core_terms <- function(members, first_commits) {
+  from <- pmin(substr(members$first_released, 1, 10),
+               substr(first_commits$date[match(members$name, first_commits$name)], 1, 10), na.rm = TRUE)
+  data.frame(name = members$name, from = ifelse(members$on_first_list == 1L, "", from), left = members$left)
 }
 
 # The people a DESCRIPTION Author or Maintainer field names, as given and family.
