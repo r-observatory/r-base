@@ -16,8 +16,9 @@ FAKE_AUTHORS <- c(
 # dataset of the version it maps to. `offers` maps a version to names its packages offer
 # that are no function of their R code, such as a primitive. `commits` is how many commits trunk has,
 # `subjects` their first lines and `accounts_of` their accounts. `core` maps a version to the members of
-# R Core in its doc/AUTHORS. `corrections`, `left_out` and `core_lists` stand for the files in data/. The
-# tarballs are kept until the test of `env` ends.
+# R Core in its doc/AUTHORS. `corrections`, `left_out`, `core_lists` and `extra_releases` stand for the
+# files in data/. r-hub lists every release but those in `not_in_rhub`. The tarballs are kept until the
+# test of `env` ends.
 # `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
 # commits() call was given, `majors()` the major versions whose folders were asked for.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
@@ -26,6 +27,7 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                     partly_fails = list(), without = list(), same_data = character(), offers = list(),
                     subjects = "fix", accounts_of = "ripley", core = list(),
                     corrections = fake_corrections(), left_out = character(), core_lists = fake_core_lists(),
+                    not_in_rhub = character(), extra_releases = fake_extra_releases(),
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
@@ -37,13 +39,14 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                         recommended_tarball = NA_character_, stringsAsFactors = FALSE)
   rhub <- lapply(seq_along(releases), function(i) {
     list(version = releases[[i]], date = sprintf("2020-01-%02dT00:00:00Z", i))
-  })
+  })[!releases %in% not_in_rhub]
   list(
     listings = function(majors) {
       log$majors <- majors
       list(listing = listing, html = "")
     },
     rhub = function() rhub,
+    extra_releases = function() extra_releases,
     download = function(file) {
       log$files <- c(log$files, file)
       version <- sub("^R-(.*)\\.tar\\.gz$", "\\1", file)
@@ -119,13 +122,16 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     majors = function() log$majors)
 }
 
-# Rows of data/credit-names.tsv and data/core-lists.tsv.
+# Rows of data/credit-names.tsv, data/core-lists.tsv and data/extra-releases.tsv.
 fake_corrections <- function(found = character(), name = character(), revision = rep("", length(found))) {
   data.frame(found = found, name = name, revision = revision)
 }
 fake_core_lists <- function(name = character(), added = character(), first_release = character(),
                             last_release = first_release) {
   data.frame(name = name, added = added, first_release = first_release, last_release = last_release)
+}
+fake_extra_releases <- function(r_version = character(), released = character()) {
+  data.frame(r_version = r_version, released = released, source = rep("its VERSION_DATE", length(r_version)))
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))

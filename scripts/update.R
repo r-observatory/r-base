@@ -404,13 +404,13 @@ change_snapshot <- function(con) {
 # `seq`, the current release and `complete` all come from the list, so a short one would
 # be published as a shorter history.
 check_release_list <- function(con, releases) {
-  if (nrow(releases) == 0L) stop("no release is in both CRAN's folders and r-hub's list")
+  if (nrow(releases) == 0L) stop("no release in CRAN's folders is in r-hub's list or data/extra-releases.tsv")
   stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases
                                   UNION SELECT r_version FROM rbase_read_state")$r_version
   gone <- setdiff(stored, releases$r_version)
   if (length(gone)) {
-    stop("stored already, and missing from today's list of CRAN's folders and r-hub: R ",
-         paste(gone[order(numeric_version(gone))], collapse = ", "))
+    stop("stored already, and missing today from CRAN's folders, or from both r-hub's list and ",
+         "data/extra-releases.tsv: R ", paste(gone[order(numeric_version(gone))], collapse = ", "))
   }
   invisible(NULL)
 }
@@ -420,7 +420,8 @@ check_release_list <- function(con, releases) {
 #' @param io list of functions the run reads the outside world through, so tests can
 #'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
 #'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
-#'   and optionally accounts() (default account_names()), people() (default people_files()),
+#'   and optionally extra_releases() (default the function of that name), accounts()
+#'   (default account_names()), people() (default people_files()),
 #'   pause(n), the wait after a download's n-th failure, and dictionary(), the rows of
 #'   data_dictionary (default none).
 #' @param out_dir where the published r-base.db and manifest.json are (if any) and
@@ -450,7 +451,12 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   # The network-bound parts first, the release list before all: if one fails, no
   # release has been read yet.
   rhub <- io$rhub()
-  releases <- r_releases(io$listings(release_majors(rhub))$listing, rhub)
+  listing <- io$listings(release_majors(rhub))$listing
+  extra <- if (!is.null(io$extra_releases)) io$extra_releases() else extra_releases()
+  releases <- r_releases(listing, rhub, extra)
+  notes <- sprintf("data/extra-releases.tsv: CRAN has no tarball of R %s, so its line does nothing.",
+                   extra_without_tarball(extra, listing, rhub))
+  cat(sprintf("::warning::%s\n", notes), sep = "")
   check_release_list(con, releases)
   reread <- unique(reread)
   unknown <- setdiff(reread, releases$r_version)
@@ -464,9 +470,9 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   left_out <- all_spellings(Filter(is_full_name, people$left_out$name), people$corrections)
   clean <- function(text) without_names(without_addresses(text), left_out)
   got <- io$commits(commits_since(con))
-  notes <- left_out_notes(people$left_out, people$corrections,
-                          rbind(DBI::dbGetQuery(con, "SELECT revision, subject FROM rbase_commits"),
-                                got$commits[c("revision", "subject")]))
+  notes <- c(notes, left_out_notes(people$left_out, people$corrections,
+                                   rbind(DBI::dbGetQuery(con, "SELECT revision, subject FROM rbase_commits"),
+                                         got$commits[c("revision", "subject")])))
   # The stored ones first: the commits of the last week come again, and replace theirs.
   cleaned <- clean_stored_subjects(con, clean)
   got$commits$subject <- clean(got$commits$subject)
