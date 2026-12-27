@@ -14,12 +14,34 @@ test_that("a first and last name after words that give credit is a credit, with 
                "tweaks. By Gus Gorse.", "Thanks again to Hal Holly", "courtesy of Ida Ivy",
                "pointed out by Jo Juniper", "suggestion of Kay Kapok", "Fixed (with Lee Larch).",
                "acknowledge Meg Maple's contribution", "speedups from Ned Nutmeg`s PR#3",
-               "Patch form Oda Oak", "thanks to Dr. Pat Palm"),
+               "Patch form Oda Oak", "Fix fron Quin Quince", "thanks to Dr. Pat Palm"),
     c("Ana Alder (thanks to)", "Ben Birch (reported by)", "Cy Cedar (patch from)",
       "Di Date (suggested by)", "Eve Elm (thanks)", "Flo Fir (from)", "Gus Gorse (by)",
       "Hal Holly (thanks again to)", "Ida Ivy (courtesy of)", "Jo Juniper (pointed out by)",
       "Kay Kapok (suggestion of)", "Lee Larch (with)", "Meg Maple (acknowledge)",
-      "Ned Nutmeg (speedups from)", "Oda Oak (patch form)", "Pat Palm (thanks to)"))
+      "Ned Nutmeg (speedups from)", "Oda Oak (patch form)", "Quin Quince (fix fron)", "Pat Palm (thanks to)"))
+})
+
+test_that("someone credited elsewhere counts in brackets, at the end and before what they gave", {
+  known <- c("Ana Alder", "Ben Birch")
+  more <- function(...) {
+    subjects <- c(...)
+    got <- read_known_credits(seq_along(subjects), subjects, known)
+    sprintf("%d %s (%s)", got$revision, got$name, got$words)
+  }
+  expect_identical(
+    more("Ana Alder's suggested changes in checks", "test for Ben Birch`s patch", "Applied Ana Alder's patch-vec",
+         "based on Ben Birch PR#15239", "Ana Alder pointed out that", "Another Ben Birch bug",
+         "1-letter typo (Ana Alder)", "clean up (Ben Birch, PR#17652 # c31)", "[Ana Alder]; use switch()",
+         "small typo; Ben Birch", "earlier - PR#18811, Ana Alder."),
+    c("1 Ana Alder (suggested changes)", "2 Ben Birch (patch)", "3 Ana Alder (patch)", "4 Ben Birch (pr#15239)",
+      "5 Ana Alder (pointed out)", "6 Ben Birch (bug)", "7 Ana Alder ()", "8 Ben Birch ()", "9 Ana Alder ()",
+      "10 Ben Birch ()", "11 Ana Alder ()"))
+  expect_identical(
+    more("allow for OS X 10.11 (El Capitan)", "Merged Martin's changes", "- Ana Alder", "email address of Ana Alder",
+         "removed Ana Alder attribution", "(Ana Alderson)", "Cy Cedar's patch", "Ana Alder retires"),
+    character())
+  expect_identical(nrow(read_known_credits(1L, "(Ana Alder)", character())), 0L)
 })
 
 test_that("each name in a list is a credit", {
@@ -49,15 +71,18 @@ test_that("an address goes, with its brackets when a name stands before it", {
     without_addresses(c("Spotted by Ana Alder <ana@example.org>.", "(spotted by Ben Birch <b.b@mail.example.org>).",
                         "Fixed [Suggested by Cy Cedar (cy@example.com)].", "By Di Date <di@example.org>>",
                         "patch from eve@example.org to improve", "Spotted by <flo@example.org>.",
-                        "thanks to e-mail from  gus@...kr")),
+                        "thanks to e-mail from  gus@...kr", "by jos\u00e9@example.edu.Then", "from HAL@EXAMPLE.COM",
+                        "by Ida Ivy <ida@example.name>", "from jo@example.one")),
     c("Spotted by Ana Alder.", "(spotted by Ben Birch).", "Fixed [Suggested by Cy Cedar].", "By Di Date",
       "patch from [address removed] to improve", "Spotted by [address removed].",
-      "thanks to e-mail from  [address removed]"))
+      "thanks to e-mail from  [address removed]", "by [address removed].Then", "from [address removed]",
+      "by Ida Ivy", "from [address removed]"))
 })
 
 test_that("an @ that is no address stays", {
   kept <- c("use x@Dim and x@.Data", "document @param and \\@R{}", "Authors@R. Then", "mail to R-core@... twice",
-            "ftp://user:pass@foo", "`@<-`(x)", "@CRAN@ and en@quot", "root@host", "genfun@default", "pkg@1.2.3")
+            "ftp://user:pass@foo", "`@<-`(x)", "@CRAN@ and en@quot", "root@host", "genfun@default", "pkg@1.2.3",
+            "fit@cov.unscaled", "x@p.value", "slot x@Dim.names, too")
   expect_identical(without_addresses(kept), kept)
 })
 
@@ -75,27 +100,52 @@ test_that("a name that is left out is replaced wherever it stands, and no other"
   expect_identical(without_names("by Ana A. (x)", "Ana A."), "by [name removed] (x)")
 })
 
+test_that("nothing of the name stays: capitals, the longer spelling, a family name that goes on", {
+  names <- c("Ana Mar\u00eda", "Ana Mar\u00eda Alder")
+  expect_identical(without_names(c("by Ana Mar\u00eda ALDER", "ana mar\u00eda alder's", "ANA MAR\u00cdA",
+                                   "from Ana Mar\u00eda."), names),
+                   c("by [name removed]", "[name removed]'s", "[name removed]", "from [name removed]."))
+  expect_identical(without_names(c("typo thanks to Ben Birch de B.", "from Ben Birch van der Berg, too",
+                                   "Ben Birch de facto"), "Ben Birch"),
+                   c("typo thanks to [name removed].", "from [name removed], too", "[name removed] de facto"))
+})
+
 test_that("the others in a list keep their credit when one of them is left out", {
   text <- without_names("from Ana Alder, Ben Birch and Cy Cedar", c("Ana Alder", "Ben Birch"))
   expect_identical(credits_in(text), "Cy Cedar (from)")
 })
 
 no_terms <- data.frame(name = character(), from = character(), left = character())
-no_corrections <- data.frame(found = character(), name = character())
+no_corrections <- fake_corrections()
 commits_of <- function(..., date = "2020-05-15T10:00:00Z") {
   subject <- c(...)
   data.frame(revision = seq_along(subject), committed_at = date, subject = subject)
 }
 
 test_that("a correction gives a person one name, and drops what is no person", {
-  corrections <- data.frame(found = c("Annie Alder", "Sun Studio"), name = c("Ana Alder", ""))
+  corrections <- fake_corrections(c("Annie Alder", "Sun Studio"), c("Ana Alder", ""))
   got <- commit_credits(commits_of("from Annie Alder", "warnings from Sun Studio", "from Ana Alder and Annie Alder"),
                         corrections, no_terms)
   expect_identical(got, data.frame(revision = c(1L, 3L), name = "Ana Alder", words = "from"))
 })
 
+test_that("a correction for one revision changes that one only, and goes before one for all", {
+  corrections <- fake_corrections(c("Ana Alder", "Annie Alder", "Annie Alder"), c("", "Ana Alder", "Eve Elm"),
+                                  c("2", "", "3"))
+  got <- commit_credits(commits_of("from Ana Alder", "with Ana Alder's permission", "by Annie Alder", "by Annie Alder"),
+                        corrections, no_terms)
+  expect_identical(got[1:2], data.frame(revision = c(1L, 3L, 4L), name = c("Ana Alder", "Eve Elm", "Ana Alder")))
+})
+
+test_that("who is credited elsewhere counts in the other places too, and what is no person does not", {
+  got <- commit_credits(commits_of("typo (Annie Alder)", "from Annie Alder", "Annie Alder's patch, thanks to Ana Alder",
+                                   "from Sun Studio", "crash (Sun Studio)"),
+                        fake_corrections(c("Annie Alder", "Sun Studio"), c("Ana Alder", "")), no_terms)
+  expect_identical(got, data.frame(revision = 1:3, name = "Ana Alder", words = c("", "from", "thanks to")))
+})
+
 test_that("a member of R Core is credited only for commits before and after", {
-  terms <- data.frame(name = c("Ana Alder", "Ben Birch", "Cy Cedar"), from = c("2020-05-10", "", NA),
+  terms <- data.frame(name = c("Ana Alder", "Ben Birch", "Cy Cedar"), from = c("2020-05-10", "", "2022-01-01"),
                       left = c("2021-03", NA, NA))
   on <- function(date) commit_credits(commits_of("from Ana Alder, Ben Birch, Cy Cedar and Di Date", date = date),
                                       no_corrections, terms)$name
@@ -107,17 +157,18 @@ test_that("a member of R Core is credited only for commits before and after", {
 
 test_that("the file of corrections names each finding once, with a reason", {
   a <- credit_corrections("../../data/credit-names.tsv")
-  expect_identical(names(a), c("found", "name", "why"))
-  expect_false(anyDuplicated(a$found) > 0)
+  expect_identical(names(a), c("found", "name", "revision", "why"))
+  expect_false(anyDuplicated(a[c("found", "revision")]) > 0)
   expect_true(all(nzchar(a$found) & nzchar(a$why)))
-  expect_false(any(a$name %in% a$found))
+  expect_match(a$revision, "^[0-9]*$")
+  expect_false(any(a$name %in% a$found[a$revision == ""]))
 })
 
 test_that("the list of people left out is read without its instructions and blank lines", {
-  path <- withr::local_tempfile(lines = c("# How to", "", "Ana Alder ", "  # more", "Ben Birch"))
-  expect_identical(left_out_names(path), c("Ana Alder", "Ben Birch"))
+  path <- withr::local_tempfile(lines = c("# How to", "", "Ana Alder ", "  # more", "Ben  Birch # asked in May"))
+  expect_identical(left_out_names(path), data.frame(line = c(3L, 5L), name = c("Ana Alder", "Ben Birch")))
   # The real one can be read, and starts with how it is used.
-  expect_type(left_out_names("../../data/not-listed.txt"), "character")
+  expect_identical(names(left_out_names("../../data/not-listed.txt")), c("line", "name"))
   expect_match(readLines("../../data/not-listed.txt")[1], "^# ")
 })
 
@@ -136,24 +187,27 @@ test_that("a run stores the credits, with the corrections, and no address", {
   run_day(fake_io(releases = "4.6.2", commits = 3L,
                   subjects = c("fix, thanks to Annie Alder <annie@example.org>", "typo",
                                "from Ben Birch and Sun Studio"),
-                  corrections = data.frame(found = c("Annie Alder", "Sun Studio"), name = c("Ana Alder", ""))), release)
+                  corrections = fake_corrections(c("Annie Alder", "Sun Studio"), c("Ana Alder", ""))), release)
   expect_identical(credits_of(release), data.frame(revision = c(1L, 3L), name = c("Ana Alder", "Ben Birch"),
                                                    words = c("thanks to", "from")))
   expect_identical(subjects_of(release)[1], "fix, thanks to Annie Alder")
   expect_false(file_holds(release, "annie@example.org"))
 })
 
-test_that("a member of R Core is no credit from the first release that lists them, or their own first commit", {
-  thanks <- "thanks to Alice Smith, Bob Jones and Dan Brown"
-  # Dan Brown left in 2019. The fake releases are of January 2020 and the commits of December 2026.
-  one <- withr::local_tempdir()
-  run_day(fake_io(releases = "4.6.2", core = list("4.6.2" = "Bob Jones"), commits = 1L, subjects = thanks), one)
-  expect_identical(credits_of(one)$name, c("Alice Smith", "Dan Brown"))
-  two <- withr::local_tempdir()
-  run_day(fake_io(releases = "4.6.2", core = list("4.6.2" = "Bob Jones"), commits = 3L,
-                  subjects = thanks, accounts_of = c("ripley", "alice", "ripley")), two)
-  expect_identical(credits_of(two)[1:2], data.frame(revision = c(1L, 1L, 2L, 3L),
-                                                    name = c("Alice Smith", "Dan Brown", "Dan Brown", "Dan Brown")))
+test_that("a member of R Core is no credit from the day they were added, or their own first commit", {
+  # Dan Brown left in 2019. The commits are of 11, 12 and 13 December 2026.
+  credited <- function(...) {
+    release <- withr::local_tempdir()
+    run_day(fake_io(releases = "4.6.2", commits = 3L, subjects = "thanks to Alice Smith, Bob Jones and Dan Brown",
+                    core_lists = fake_core_lists(c("Alice Smith", "Bob Jones", "Dan Brown"),
+                                                 c("2026-12-13", "2026-12-12", "2010-01-01"), "4.6.2"),
+                    ...), release)
+    with(credits_of(release), paste(revision, name))
+  }
+  expect_identical(credited(), c("1 Alice Smith", "1 Bob Jones", "1 Dan Brown", "2 Alice Smith", "2 Dan Brown",
+                                 "3 Dan Brown"))
+  expect_identical(credited(accounts_of = c("ripley", "alice", "ripley")),
+                   c("1 Alice Smith", "1 Bob Jones", "1 Dan Brown", "2 Dan Brown", "3 Dan Brown"))
 })
 
 # A database as it was published before there were credits: no such table, the old columns,
@@ -163,6 +217,7 @@ publish_old <- function(release, io) {
   con <- update_db(release)
   on.exit(DBI::dbDisconnect(con))
   for (sql in c("DROP TABLE rbase_commit_credits", "DROP TABLE rbase_core_listed", "DROP TABLE rbase_accounts",
+                "DROP TABLE rbase_left_out",
                 "DROP TABLE rbase_core_members",
                 "CREATE TABLE rbase_accounts (account TEXT NOT NULL PRIMARY KEY, name TEXT)",
                 'CREATE TABLE rbase_core_members (name TEXT NOT NULL, given TEXT, family TEXT,
@@ -175,7 +230,7 @@ publish_old <- function(release, io) {
 test_that("the first run after the change publishes the new tables and cleans the old rows, reading no release again", {
   release <- withr::local_tempdir()
   io <- fake_io(releases = "4.6.2", commits = 2L,
-                core_lists = data.frame(name = "Bob Jones", first_release = "4.6.2", last_release = "4.6.2"))
+                core_lists = fake_core_lists("Bob Jones", "2020-01-01", "4.6.2"))
   publish_old(release, io)
   expect_true(file_holds(release, "ana@example.org"))
   read <- length(io$downloaded())
@@ -196,22 +251,42 @@ test_that("the first run after the change publishes the new tables and cleans th
 test_that("who asks not to be listed goes from the credits and the subjects, however the name is written", {
   release <- withr::local_tempdir()
   io <- function(left_out, env = parent.frame()) {
-    fake_io(releases = "4.6.2", commits = 3L, left_out = left_out, env = env,
-            subjects = c("thanks to Annie Alder and Ben Birch", "Ana Alder's patch", "from Ana Alder"),
-            corrections = data.frame(found = "Annie Alder", name = "Ana Alder"))
+    fake_io(releases = "4.6.2", commits = 4L, left_out = left_out, env = env,
+            subjects = c("thanks to Annie Alder and Ben Birch", "Ana Alder's patch", "from Ana Alder",
+                         "by Annie ALDER"),
+            corrections = fake_corrections(c("Annie Alder", "Annie"), "Ana Alder"))
   }
   run_day(io(character()), release)
-  expect_identical(credits_of(release)$name, c("Ana Alder", "Ben Birch", "Ana Alder"))
-  for (name in c("Ana Alder", "Annie Alder")) {
+  expect_identical(credits_of(release)$name, c("Ana Alder", "Ben Birch", "Ana Alder", "Ana Alder"))
+  for (name in c("Ana Alder", "Annie Alder", "ANA alder")) {
     left <- withr::local_tempdir()
     file.copy(list.files(release, full.names = TRUE), left)
     expect_true(run_day(io(name), left)$changed)
     expect_identical(credits_of(left)$name, "Ben Birch")
-    expect_identical(subjects_of(left),
-                     c("thanks to [name removed] and Ben Birch", "[name removed]'s patch", "from [name removed]"))
+    expect_identical(subjects_of(left), c("thanks to [name removed] and Ben Birch", "[name removed]'s patch",
+                                          "from [name removed]", "by [name removed]"))
     expect_false(file_holds(left, "Alder"))
+    expect_false(file_holds(left, "ALDER"))
     expect_false(run_day(io(name), left)$changed)
   }
+})
+
+test_that("a line that has never had a name to leave out is told by its number, and not by the name", {
+  release <- withr::local_tempdir()
+  io <- function(left_out, env = parent.frame()) {
+    fake_io(releases = "4.6.2", commits = 1L, subjects = "from Ana Alder", left_out = left_out, env = env)
+  }
+  told <- function(notes) grep("not-listed", notes, value = TRUE)
+  first <- told(run_day(io(c("Ana Alder", "Ben Brich")), release)$notes)
+  expect_length(first, 1L)
+  expect_match(first, "data/not-listed.txt: 2$")
+  expect_no_match(first, "Brich")
+  # The name has gone from the subjects by now, and its line is still known to work.
+  expect_identical(told(run_day(io(c("Ana Alder", "Ben Brich")), release)$notes), first)
+  expect_identical(told(run_day(io("Ana Alder"), release)$notes), character())
+  # What is kept of a line goes with it.
+  expect_true(run_day(io(character()), release)$changed)
+  expect_identical(query(release, "SELECT COUNT(*) AS n FROM rbase_left_out")$n, 0L)
 })
 
 test_that("a correction made later changes the rows already published", {
@@ -220,25 +295,90 @@ test_that("a correction made later changes the rows already published", {
     fake_io(releases = "4.6.2", commits = 1L, subjects = "from Annie Alder", ..., env = env)
   }
   run_day(io(), release)
-  expect_true(run_day(io(corrections = data.frame(found = "Annie Alder", name = "Ana Alder")), release)$changed)
+  expect_true(run_day(io(corrections = fake_corrections("Annie Alder", "Ana Alder")), release)$changed)
   expect_identical(credits_of(release)$name, "Ana Alder")
 })
 
-test_that("the job summary names who is credited for the first time, and accounts not in the file", {
-  summary_of <- function(...) {
-    release <- withr::local_tempdir()
-    run_day(fake_io(releases = "4.6.2", ...), release)
-    path <- withr::local_tempfile(lines = character())
-    summarise_people(path, release)
-    readLines(path)
+test_that("a run tells who is credited for the first time since the one before, and accounts not in the file", {
+  release <- withr::local_tempdir()
+  io <- function(n, env = parent.frame()) {
+    fake_io(releases = "4.6.2", commits = n, env = env, accounts_of = c("ripley", "ripley", "ripley", "newone"),
+            subjects = c("from Ana Alder", "from Ana Alder and Ben Birch", "by `Cy Cedar`, Cy Cedar", "from Di Date"))
   }
-  expect_identical(summary_of(commits = 2L), character())
-  # The commits are of 11 to 21 December: a name is new for the week before the newest one.
-  text <- summary_of(commits = 11L, accounts_of = c(rep("ripley", 10), "newone"),
-                     subjects = c("from Ana Alder", rep("fix", 8), "from Ana Alder and Ben Birch", "by Cy Cedar"))
-  expect_true(all(c("Ben Birch: r10, from Ana Alder and Ben Birch", "Cy Cedar: r11, by Cy Cedar") %in% text))
-  expect_false(any(startsWith(text, "Ana Alder")))
-  expect_true(any(grepl("data/credit-names.tsv", text, fixed = TRUE)))
-  expect_true(any(grepl("data/accounts.tsv: newone", text, fixed = TRUE)))
-  expect_no_error(summarise_people("", withr::local_tempdir()))
+  # The first run finds everybody, and tells of nobody.
+  expect_identical(run_day(io(1L), release)$notes, character())
+  expect_identical(run_day(io(1L), release)$notes, character())
+  notes <- unlist(strsplit(run_day(io(4L), release)$notes, "\n"))
+  expect_true(any(grepl("data/credit-names.tsv", notes, fixed = TRUE)))
+  expect_true(all(c("Ben Birch: r2, from Ana Alder and Ben Birch", "Di Date: r4, from Di Date") %in% notes))
+  expect_false(any(startsWith(notes, "Ana Alder")))
+  expect_true(any(grepl("data/accounts.tsv: newone", notes, fixed = TRUE)))
+  # A run that published has told it.
+  expect_false(any(grepl("Ben Birch", run_day(io(4L), release)$notes)))
+})
+
+core_of <- function(release) query(release, "SELECT name, added, first_r_version FROM rbase_core_members ORDER BY name")
+
+test_that("a member with a new spelling keeps the stored dates, and the run tells of it until the file has it", {
+  release <- withr::local_tempdir()
+  lists <- fake_core_lists(c("Alice Smith", "Bob Jones", "Carol White", "Dan Brown"), "2020-01-01", "4.6.2")
+  io <- function(lists, authors = FAKE_AUTHORS, env = parent.frame()) {
+    out <- fake_io(releases = "4.6.2", core_lists = lists, env = env)
+    out$authors_text <- function() authors
+    out
+  }
+  run_day(io(lists), release)
+  before <- core_of(release)
+  respelt <- sub("Alice Smith", "Alice Smyth", FAKE_AUTHORS)
+  got <- run_day(io(lists, respelt), release)
+  expect_false(got$changed)
+  expect_match(got$notes, "Alice Smyth.*Alice Smith.*data/core-lists.tsv", all = FALSE)
+  expect_identical(core_of(release), before)
+
+  lists$name[1] <- "Alice Smyth"
+  got <- run_day(io(lists, respelt), release)
+  expect_true(got$changed)
+  expect_identical(got$notes, character())
+  expect_identical(core_of(release)[1, ],
+                   data.frame(name = "Alice Smyth", added = "2020-01-01", first_r_version = "4.6.2"))
+})
+
+test_that("a new member needs no line in the file, and keeps the day a run first saw them", {
+  release <- withr::local_tempdir()
+  lists <- fake_core_lists(c("Bob Jones", "Carol White", "Dan Brown"), "2020-01-01", "4.6.1")
+  run_day(fake_io(releases = "4.6.1", core_lists = lists), release)
+  expect_identical(core_of(release)$added[1], substr(now_utc(), 1, 10))
+  con <- update_db(release)
+  DBI::dbExecute(con, "UPDATE rbase_core_members SET added = '2026-02-02' WHERE name = 'Alice Smith'")
+  DBI::dbDisconnect(con)
+  got <- run_day(fake_io(releases = c("4.6.1", "4.6.2"), core_lists = lists,
+                         core = list("4.6.2" = c("Alice Smith", "Bob Jones"))), release)
+  expect_identical(got$notes, character())
+  expect_identical(core_of(release)[1, ],
+                   data.frame(name = "Alice Smith", added = "2026-02-02", first_r_version = "4.6.2"))
+})
+
+test_that("an AUTHORS that cannot be read holds up nothing, and is read again by the next run", {
+  release <- withr::local_tempdir()
+  lists <- fake_core_lists(c("Bob Jones", "Carol White", "Dan Brown"), "2020-01-01", "4.6.1")
+  io <- function(core, env = parent.frame()) {
+    fake_io(releases = c("4.6.1", "4.6.2"), core_lists = lists, core = list("4.6.2" = core), env = env)
+  }
+  got <- run_day(io(NA), release)
+  expect_identical(got[1:2], list(changed = TRUE, remaining = 0L))
+  expect_match(got$notes, "R 4.6.2.*AUTHORS.*currently consisting of", all = FALSE)
+  expect_identical(core_of(release)$first_r_version[1], NA_character_)
+  # The file has the lists up to 4.6.1, so nothing is asked of that release.
+  expect_identical(query(release, "SELECT r_version FROM rbase_releases ORDER BY seq")$r_version, c("4.6.1", "4.6.2"))
+  expect_false(any(grepl("4.6.1", got$notes, fixed = TRUE)))
+
+  again <- io(c("Alice Smith", "Bob Jones"))
+  got <- run_day(again, release)
+  expect_true(got$changed)
+  expect_identical(got$notes, character())
+  expect_identical(again$downloaded(), "R-4.6.2.tar.gz")
+  expect_identical(core_of(release)$first_r_version[1], "4.6.2")
+  quiet <- io(c("Alice Smith", "Bob Jones"))
+  expect_false(run_day(quiet, release)$changed)
+  expect_identical(quiet$downloaded(), character())
 })

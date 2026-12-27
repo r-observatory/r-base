@@ -98,19 +98,21 @@ and Guido Masarotto <gm@example.org> up to June 2003."
 })
 
 listed_releases <- data.frame(r_version = c("0.60.0", "1.2.0", "4.6.2", "4.10.0"),
-                              released = c("1997-12-04T00:00:00Z", "2000-12-15T00:00:00Z",
-                                           "2026-10-29T00:00:00Z", "2030-01-01T00:00:00Z"))
-some_lists <- data.frame(name = c("Ana Alder", "Ben Birch", "Cy Cedar"),
-                         first_release = c("0.60.0", "1.2.0", "0.60.0"),
-                         last_release = c("4.6.2", "4.6.2", "1.2.0"))
+                              released = c("1997-12-04", "2000-12-15", "2026-10-29", "2030-01-01"))
+some_lists <- data.frame(name = c("Ana Alder", "Ben Birch", "Cy Cedar", "Di Date"),
+                         added = c("1997-12-01", "2000-11-14", "1997-12-01", "2026-05-07"),
+                         first_release = c("0.60.0", "1.2.0", "0.60.0", ""),
+                         last_release = c("4.6.2", "4.6.2", "1.2.0", ""))
 no_lists <- data.frame(r_version = character(), name = character())
-listed_as <- function(name, status, listed) {
+none_stored <- data.frame(name = character(), added = character())
+listed_as <- function(name, status, listed = no_lists, stored = none_stored) {
   members <- people_frame(name, status, ifelse(status == "former", "2031-01", NA))
-  members_listed(members, some_lists, listed, listed_releases)
+  members_listed(members, some_lists, listed, listed_releases, stored, today = "2030-03-03")
 }
 
 test_that("a member has the first release that lists them, and a former one the last", {
-  got <- listed_as(c("Ana Alder", "Ben Birch", "Cy Cedar"), c("current", "former", "former"), no_lists)
+  got <- listed_as(c("Ana Alder", "Ben Birch", "Cy Cedar"), c("current", "former", "former"))
+  expect_identical(got$added, some_lists$added[1:3])
   expect_identical(got$first_r_version, c("0.60.0", "1.2.0", "0.60.0"))
   expect_identical(got$first_released, listed_releases$released[c(1, 2, 1)])
   expect_identical(got$last_r_version, c(NA, "4.6.2", "1.2.0"))
@@ -125,27 +127,33 @@ test_that("the releases read since the file was made count too, by number and no
   expect_identical(got$last_r_version, c("4.10.0", NA))
 })
 
-test_that("a member whom no release lists yet has no release", {
-  got <- listed_as("Eve Elm", "current", no_lists)
-  expect_identical(got$first_r_version, NA_character_)
-  expect_identical(got$first_released, NA_character_)
-  expect_identical(got$on_first_list, 0L)
+test_that("a member no release lists yet has no release, and the day they were added or first seen", {
+  got <- listed_as(c("Di Date", "Eve Elm", "Flo Fir"), "current",
+                   stored = data.frame(name = "Eve Elm", added = "2029-09-09"))
+  expect_identical(got$first_r_version, rep(NA_character_, 3))
+  expect_identical(got$first_released, rep(NA_character_, 3))
+  expect_identical(got$on_first_list, rep(0L, 3))
+  expect_identical(got$added, c("2026-05-07", "2029-09-09", "2030-03-03"))
 })
 
 test_that("the file of the lists up to R 4.6.2 names each member once", {
   a <- core_lists("../../data/core-lists.tsv")
-  expect_identical(names(a), c("name", "first_release", "last_release"))
+  expect_identical(names(a), c("name", "added", "first_release", "last_release", "note"))
   expect_false(anyDuplicated(a$name) > 0)
+  expect_match(a$added, "^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+  # Only a member whom no release lists yet has none.
+  expect_identical(nzchar(a$first_release), nzchar(a$last_release))
+  a <- a[nzchar(a$first_release), ]
   expect_true(all(numeric_version(a$first_release) <= numeric_version(a$last_release)))
   expect_identical(as.character(min(numeric_version(a$first_release))), FIRST_CORE_LIST)
 })
 
-test_that("someone is a member from the first release that lists them, or their first commit if that is earlier", {
-  members <- listed_as(c("Ana Alder", "Ben Birch", "Cy Cedar", "Eve Elm", "Flo Fir"), rep("current", 5), no_lists)
+test_that("someone is a member from the day they were added, or their first commit if that is earlier", {
+  members <- listed_as(c("Ana Alder", "Ben Birch", "Cy Cedar", "Di Date"), "current")
   members$left[3] <- "2001-05"
-  first_commits <- data.frame(name = c("Ana Alder", "Ben Birch", "Eve Elm"),
-                              date = c("1999-01-01T00:00:00Z", "2000-10-10T09:00:00Z", "2030-02-02T00:00:00Z"))
+  first_commits <- data.frame(name = c("Ana Alder", "Ben Birch", "Di Date"),
+                              date = c("1999-01-01T00:00:00Z", "2000-10-10T09:00:00Z", "2026-06-06T00:00:00Z"))
   expect_identical(core_terms(members, first_commits),
-                   data.frame(name = members$name, from = c("", "2000-10-10", "", "2030-02-02", NA),
-                              left = c(NA, NA, "2001-05", NA, NA)))
+                   data.frame(name = members$name, from = c("", "2000-10-10", "", "2026-05-07"),
+                              left = c(NA, NA, "2001-05", NA)))
 })

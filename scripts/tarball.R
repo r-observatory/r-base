@@ -1,5 +1,5 @@
 # What one release tarball says: its base packages, the recommended packages
-# it ships, the packages R attaches at start-up and the members of R Core.
+# it ships, the packages R attaches at start-up, and the members of R Core.
 
 # The four packages that ship together in the VR bundle.
 VR_PACKAGES <- c("MASS", "class", "nnet", "spatial")
@@ -98,10 +98,21 @@ common_defaults <- function(lines) {
   quoted_names(req)
 }
 
-# One release's packages, recommended packages, attached packages and members of R Core;
-# a release before 1.2.0 has no AUTHORS, and gives none. A tarball that cannot be read
-# whole, or holds no base package, is an error, so the release is left for the next run
-# instead of being stored with what could be read.
+# The members of R Core that the AUTHORS of a release, 1.2.0 or later, lists as current.
+read_core <- function(path) {
+  members <- list_members(path)
+  file <- members[grepl("^(doc/)?AUTHORS$", member_path(members))]
+  if (length(file) != 1L) stop("it has no AUTHORS, or more than one", call. = FALSE)
+  exdir <- tempfile("tarball")
+  dir.create(exdir)
+  on.exit(unlink(exdir, recursive = TRUE), add = TRUE)
+  people <- parse_authors_file(readLines(extract_members(path, file, exdir), encoding = "UTF-8", warn = FALSE))
+  people$name[people$status == "current"]
+}
+
+# One release's packages, recommended packages and attached packages. A tarball that
+# cannot be read whole, or holds no base package, is an error, so the release is left
+# for the next run instead of being stored with what could be read.
 read_tarball <- function(path, r_version, recommended_path = NA) {
   members <- list_members(path)
   inner <- member_path(members)
@@ -151,14 +162,8 @@ read_tarball <- function(path, r_version, recommended_path = NA) {
     rec_files <- c(rec_files, basename(list_members(recommended_path)))
   }
   rec <- recommended_from_names(rec_files, r_version)
-
-  core <- character()
-  for (file in extract_members(path, members[grepl("^(doc/)?AUTHORS$", inner)], exdir)) {
-    people <- parse_authors_file(readLines(file, encoding = "UTF-8", warn = FALSE))
-    core <- people$name[people$status == "current"]
-  }
   list(packages = packages, recommended = rec$recommended, attached = attached,
-       bundled = rec$bundled, core = core)
+       bundled = rec$bundled)
 }
 
 # The tables the site reads. `reads` are read_tarball() results, one per row of

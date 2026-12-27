@@ -25,10 +25,7 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                     download_fails = character(), damaged = character(), flaky = integer(),
                     partly_fails = list(), without = list(), same_data = character(), offers = list(),
                     subjects = "fix", accounts_of = "ripley", core = list(),
-                    corrections = data.frame(found = character(), name = character()),
-                    left_out = character(),
-                    core_lists = data.frame(name = character(), first_release = character(),
-                                            last_release = character()),
+                    corrections = fake_corrections(), left_out = character(), core_lists = fake_core_lists(),
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
@@ -65,7 +62,8 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     authors_text = function() FAKE_AUTHORS,
     accounts = function() data.frame(account = c("ripley", "alice", "root"),
                                      name = c("Brian Ripley", "Alice Smith", NA), shared = c(0L, 0L, 1L)),
-    people = function() list(corrections = corrections, left_out = left_out, core_lists = core_lists),
+    people = function() list(corrections = corrections, core_lists = core_lists,
+                             left_out = data.frame(line = seq_along(left_out), name = left_out)),
     commits = function(since_date) {
       log$since <- c(log$since, list(since_date))
       i <- seq_len(commits)
@@ -119,6 +117,15 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     downloaded = function() log$files,
     since = function() log$since,
     majors = function() log$majors)
+}
+
+# Rows of data/credit-names.tsv and data/core-lists.tsv.
+fake_corrections <- function(found = character(), name = character(), revision = rep("", length(found))) {
+  data.frame(found = found, name = name, revision = revision)
+}
+fake_core_lists <- function(name = character(), added = character(), first_release = character(),
+                            last_release = first_release) {
+  data.frame(name = name, added = added, first_release = first_release, last_release = last_release)
 }
 
 update_db <- function(out) DBI::dbConnect(RSQLite::SQLite(), file.path(out, "r-base.db"))

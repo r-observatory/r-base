@@ -10,8 +10,11 @@ world <- function(..., env = parent.frame()) {
                          "4.5.1" = c("a", "c", "d"), "4.6.0" = c("c", "d"), "4.6.2" = c("c", "e")),
           no_namespace = "1.6.2", without = list("1.6.2" = "grid", "4.5.1" = "grid"),
           same_data = c("4.6.2" = "4.5.1"), offers = list("4.5.1" = "e", "4.6.0" = "a"),
-          subjects = c("thanks to Alice Smith", "from Eve Elm"),
-          core = list("1.7.0" = "Bob Jones", "4.6.0" = c("Alice Smith", "Bob Jones"), "4.6.2" = "Bob Jones"),
+          subjects = c("thanks to Flo Fir", "from Eve Elm"),
+          core = list("4.5.1" = "Bob Jones", "4.6.0" = c("Alice Smith", "Bob Jones"), "4.6.2" = "Bob Jones"),
+          core_lists = fake_core_lists(c("Alice Smith", "Bob Jones", "Carol White", "Dan Brown"), "2020-01-01",
+                                       "1.7.0", "4.5.0"),
+          left_out = "Eve Elm",
           ..., env = env)
 }
 

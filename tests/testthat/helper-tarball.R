@@ -6,7 +6,7 @@
 # (NULL for nowhere); `common_lines` replaces the default code written to it; `latin1` adds a Latin-1 byte to that file. `bare` packages
 # get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
 # become <name>.tgz links beside the versioned recommended files. `core` names the members of
-# R Core in its doc/AUTHORS (NULL for no such file).
+# R Core in its doc/AUTHORS (NULL for no such file, NA for one in other words).
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
@@ -27,7 +27,7 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
   }
   if (!is.null(core)) {
     dir.create(file.path(top, "doc"))
-    writeLines(c("The group is currently consisting of", "", core, "", "plus Old Oak up to May 2019."),
+    writeLines(if (anyNA(core)) "In other words" else c("The group is currently consisting of", "", core, "", "plus Old Oak up to May 2019."),
                file.path(top, "doc", "AUTHORS"))
   }
   for (p in names(r_code)) {

@@ -48,7 +48,7 @@ test_that("a quiet run says when a release has appeared that could not be read",
   expect_true(read_manifest_of(release)$complete)
   # 4.6.2 is listed before its tarball is there: no figure changes, but one release is unread.
   got <- run_day(fake_io(releases = c("4.6.1", "4.6.2"), download_fails = "4.6.2"), release)
-  expect_identical(got, list(changed = FALSE, remaining = 1L))
+  expect_identical(got[1:2], list(changed = FALSE, remaining = 1L))
   m <- read_manifest_of(release)
   expect_false(m$complete)
   expect_identical(m$generated_at, THEN)

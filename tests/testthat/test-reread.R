@@ -32,7 +32,7 @@ test_that("a release named to be read again is, in that run, whatever the budget
   releases <- c("4.4.0", "4.5.0", "4.6.2")
   io <- fake_io(releases = releases)
   got <- run_day(io, release, budget_releases = 1L, reread = "4.6.2")
-  expect_identical(got, list(changed = TRUE, remaining = 2L))
+  expect_identical(got[1:2], list(changed = TRUE, remaining = 2L))
   expect_identical(io$downloaded(), "R-4.6.2.tar.gz")
   expect_length(failures_of(release), 0L)
   expect_identical(run_day(io, release, budget_releases = 2L, reread = c("4.6.2", "4.6.2"))$remaining, 1L)

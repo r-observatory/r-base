@@ -164,9 +164,10 @@ test_that("default packages are read in each form Common.R has used", {
     "ctest")
 })
 
-test_that("a release gives the members of R Core its AUTHORS lists as current, or none", {
+test_that("a release's AUTHORS gives its members of R Core, and stops when it cannot", {
   dir <- withr::local_tempdir()
-  expect_identical(read_tarball(make_r_tarball(dir, "4.6.2", "base", core = c("Ana Alder", "Ben Birch")), "4.6.2")$core,
-                   c("Ana Alder", "Ben Birch"))
-  expect_identical(read_tarball(make_r_tarball(dir, "0.60.0", "base"), "0.60.0")$core, character())
+  core_of <- function(core) read_core(make_r_tarball(dir, "4.6.2", "base", core = core))
+  expect_identical(core_of(c("Ana Alder", "Ben Birch")), c("Ana Alder", "Ben Birch"))
+  expect_error(core_of(NA), "currently consisting of")
+  expect_error(core_of(NULL), "no AUTHORS")
 })

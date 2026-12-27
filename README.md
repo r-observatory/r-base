@@ -85,8 +85,8 @@ For R's own packages together with CRAN and Bioconductor, use
 | `data_dictionary` | table or column, with what it means | `table_name`, `column_name` |
 
 `rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
-`rbase_read_state`, `rbase_attached`, `rbase_offered` and `rbase_core_listed` are the pipeline's
-own state.
+`rbase_read_state`, `rbase_attached`, `rbase_offered`, `rbase_core_listed` and `rbase_left_out` are
+the pipeline's own state.
 
 ## What to know before you use it
 
@@ -104,14 +104,16 @@ own state.
   (`shared` is 1), and nothing in R's sources says whose the last one, `mike`, is.
 - `rbase_commit_credits` has the people that a commit's subject credits, such as "thanks to Jane
   Doe". A program finds them, so some are missing. See [Credits in commits](#credits-in-commits).
-- In `rbase_core_members`, `first_released` is the date of the first release that lists a member. It
-  is not the day they joined, which no list says.
+- In `rbase_core_members`, `added` is the day a member was added to the list in R's source, and
+  `first_released` the date of the first release that names them as one. Neither is the day they
+  joined, which no list says.
 - E-mail addresses of people are taken out of `subject`.
 
 ## Updates
 
 A run starts every day at 06:00 UTC, and is done within minutes unless there is a new R release
-to read. There are no dated copies. To see how fresh the data is, read
+to read. This repository keeps no dated copies; r-observatory/data, which copies these tables, does.
+To see how fresh the data is, read
 [manifest.json](https://github.com/r-observatory/r-base/releases/download/current/manifest.json):
 `last_checked` is the last run and `generated_at` the last time the data changed.
 
@@ -390,33 +392,62 @@ The job summary names an account that commits and is not in the file. Add a line
 
 `scripts/credits.R` reads the subjects in `rbase_commits`. A first and last name counts when it
 follows words that give credit: "thanks to", "from", "with", or "by", also after a word that says
-what for, such as "reported by" or "patch from". In a list, each name counts. Initials alone, one
-name alone and names in other places don't. A person who was a member of R Core at the time of the
-commit is left out. That is from the first release that lists them, or from the first commit of
-their own account if that is earlier, to the month they left.
+what for, such as "reported by" or "patch from". In a list, each name counts. Somebody whom one
+subject credits like that also counts where a subject has the name alone in brackets or at its end,
+or before what they gave, as in "Jane Doe's patch". Initials alone, one name alone and names in
+other places don't count. A person who was a member of R Core at the time of the commit is left
+out. That is from the day they were added to the list, or from the first commit of their own account
+if that is earlier, to the month they left.
 
 The table is made anew from all stored subjects in every run, so a change to the rule or to the
 files below also reaches the old rows. The next run publishes it. Nothing has to be read again.
 
 - `data/credit-names.tsv` corrects what the rule finds: `found` is the name in the subject and
-  `name` the one to store. It is empty when `found` is no person. Every name found up to
-  December 2026 was looked at. A new name is taken as the rule finds it, and the job summary
-  lists it, with the subject, for a week. If it is wrong, add a line to the file.
+  `name` the one to store. It is empty when `found` is no credit. With a `revision` a line is for
+  that commit only. Every name found up to December 2026 was looked at. A new name is taken as the
+  rule finds it, and the job summary of that run lists it, with the subject. If it is wrong, add a
+  line to the file.
 - `data/not-listed.txt` names the people who asked not to be listed. They are left out of
-  `rbase_commit_credits`, and `[name removed]` stands for the name in `rbase_commits.subject`. The
-  file is public, and says so. Taking a name out of it does not bring the name back in the
-  subjects, whose text is no longer stored. That needs the whole log read again, which a run does
-  only when `rbase_commits` is empty.
+  `rbase_commit_credits`, and `[name removed]` stands for the name in `rbase_commits.subject`, in
+  any capitals and in every spelling that this file or `data/credit-names.tsv` has. Move the
+  person's lines from there to `data/not-listed.txt`, so that one file names them and not two.
+
+What the second file can't do, and what whoever asks should be told: the name stays in that file and
+in the history of this repository, which are public; in `rbase_core_members`, `rbase_accounts`,
+`rbase_authors` and `rbase_package_releases`, if it is there; in the dated copies of the site's
+database that [r-observatory/data](https://github.com/r-observatory/data/releases) has published; in
+the job summaries and logs of earlier runs, for as long as GitHub keeps them; and in R's own log.
+
+A line whose name no commit has is most likely a typing error. The job summary gives its number, not
+the name. To tell it from a line that has done its work, `rbase_left_out` keeps the hash of each
+line that has had an effect. The hash goes when the line does. Taking a line out does not bring the
+name back in the subjects, whose text is no longer stored. That needs the whole log read again,
+which a run does only when `rbase_commits` is empty.
 
 An e-mail address is taken out before a subject is stored. One in brackets behind a name goes with
-its brackets, and `[address removed]` stands for any other. Code such as `x@Dim`, `@param` or
-`Authors@R` stays, and so does `R-core@...`.
+its brackets, and `[address removed]` stands for any other. An address ends in a top-level domain
+that exists, by IANA's list in `data/top-level-domains.txt`. So code such as `x@Dim`, `Authors@R` or
+`fit@cov.unscaled` stays, and so does `R-core@...`. A slot that ends like a domain, such as
+`x@my.name`, is taken for an address.
 
 ### Since when somebody is listed
 
 R has said in every release from 0.60.0 (December 1997) on who is in R Core: in its README up to
 1.1.1, and in AUTHORS from 1.2.0. `data/core-lists.tsv` has the first and the last release up to
-4.6.2 that lists each member. Newer releases are added when they are read, in `rbase_core_listed`.
+4.6.2 that lists each member, and the day they were added to the list on R's trunk (`added`). A note
+counts when it corrects the list: the README of 0.63.3 calls its own list out of date and says that
+Brian Ripley and Guido Masarotto are now members. A note about anything else does not, such as the
+one in 1.6.0 that Martyn Plummer and Duncan Murdoch have write access.
+
+Newer releases are added when they are read, in `rbase_core_listed`. If a release's AUTHORS can't be
+read, the release is stored without its list, the job summary says so, and every run tries it again.
+A new member needs no line in the file: `added` is then the day a run first saw them.
+
+R's AUTHORS has never dropped a member, but it can change how a name is written. When a stored name is
+gone from it and another is new, `rbase_core_members` stays as it was, with its dates, and the job
+summary names both. Then change the name in `data/core-lists.tsv` and `data/accounts.tsv`, or add a
+line for a new member.
+
 `on_first_list` marks the nine people on the list of 0.60.0. That README says that the group
 exists since mid-1997, so "since 1997 or before" holds for them.
 
