@@ -112,11 +112,12 @@ make_mirror <- function(dir, rebased = FALSE) {
   paste0("file://", normalizePath(dir))
 }
 
+read_mirror <- function(...) read_commits(..., kinds = line_kinds(test_path("..", "..", "data", "line-kinds.tsv")))
 touched_by <- function(got) split(got$touched$package, got$touched$revision)
 
 test_that("read_commits reads trunk as svn has it: merges, renames, branch commits", {
   url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
-  got <- read_commits(url)
+  got <- read_mirror(url)
   expect_identical(got$commits$revision, c(7L, 6L, 5L, 4L, 2L, 1L))
   expect_identical(attr(got, "dropped"), 0L)
   by <- touched_by(got)
@@ -126,20 +127,20 @@ test_that("read_commits reads trunk as svn has it: merges, renames, branch commi
 
 test_that("read_commits with since_date leaves out the shallow boundary commit", {
   url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
-  got <- read_commits(url, since_date = "2020-08-15")
+  got <- read_mirror(url, since_date = "2020-08-15")
   expect_identical(got$commits$revision, c(7L, 6L))
   expect_identical(touched_by(got), list("6" = "grid", "7" = "stats"))
 })
 
 test_that("the only commit in the clone is the boundary, so nothing counts", {
   url <- make_mirror(withr::local_tempdir(pattern = "mirror-"))
-  got <- read_commits(url, since_date = "2020-10-15")
+  got <- read_mirror(url, since_date = "2020-10-15")
   expect_identical(got$commits$revision, integer())
 })
 
 test_that("a commit the clone includes but dated before since_date does not count", {
   url <- make_mirror(withr::local_tempdir(pattern = "mirror-"), rebased = TRUE)
-  got <- read_commits(url, since_date = "2020-10-15")
+  got <- read_mirror(url, since_date = "2020-10-15")
   expect_false(8L %in% got$commits$revision)
   expect_identical(got$commits$revision, integer())
 })

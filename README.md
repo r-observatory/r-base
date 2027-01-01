@@ -2,7 +2,8 @@
 
 This pipeline reads the packages that ship with R: each R release and the
 base and recommended packages it shipped, their authors, R Core, the commits
-to R's sources, and the code of R's own packages. It publishes them as
+to R's sources with the lines they changed, R's own tests, and the code of R's
+own packages. It publishes them as
 `r-base.db` on the rolling `current` release of this repository, which the
 R Observatory data merge reads.
 
@@ -69,10 +70,12 @@ For R's own packages together with CRAN and Bioconductor, use
 | `rbase_packages` | base package, as it is in the newest release | `name` |
 | `rbase_package_releases` | base package in a release | `package`, `r_version` |
 | `rbase_recommended` | recommended package in a release, with its version | `r_version`, `package` |
+| `rbase_release_tests` | folder with tests in a release, with its scripts, their lines and checks | `r_version`, `place` |
 | `rbase_authors` | person credited by a base package in the newest release | none |
 | `rbase_core_members` | current or former member of R Core, with the first release that lists them | `name` |
 | `rbase_commits` | commit to R's trunk | `revision` |
 | `rbase_commit_packages` | base package a commit touched | `revision`, `package` |
+| `rbase_commit_lines` | kind of file in which a commit changed lines, with how many | `revision`, `kind` |
 | `rbase_commit_credits` | person credited in the subject of a commit | `revision`, `name` |
 | `rbase_accounts` | commit account, with its owner where R's sources tell | `account` |
 | `rbase_code_summary` | base package in a release, with its code metrics | `package`, `version` |
@@ -86,8 +89,8 @@ For R's own packages together with CRAN and Bioconductor, use
 | `data_dictionary` | table or column, with what it means | `table_name`, `column_name` |
 
 `rbase_code_churn`, `rbase_description_fields` and `rbase_release_notes` have no rows.
-`rbase_read_state`, `rbase_attached`, `rbase_offered` and `rbase_core_listed` are the pipeline's
-own state.
+`rbase_read_state`, `rbase_attached`, `rbase_offered`, `rbase_core_listed` and `rbase_line_rules` are
+the pipeline's own state.
 
 ## What to know before you use it
 
@@ -103,6 +106,11 @@ own state.
 - `account` is the Subversion account that made the commit, which need not be the author of the
   change. `rbase_accounts` names the owner of 31 of the 36 accounts. Four are shared or technical
   (`shared` is 1), and nothing in R's sources says whose the last one, `mike`, is.
+- `rbase_commit_lines` says who committed lines, not who wrote them. An import of somebody else's code, a
+  patch and the merge of a branch all count for the account that committed them. See
+  [Lines by commit](#lines-by-commit) before you compare people.
+- In `rbase_release_tests`, few `checks` does not mean few tests. Older scripts print what they get, and
+  R compares it with saved output. See [Tests of a release](#tests-of-a-release).
 - `rbase_commit_credits` has the people that a commit's subject credits, such as "thanks to Jane
   Doe". A program finds them, so some are missing. See [Credits in commits](#credits-in-commits).
 - In `rbase_core_members`, `added` is the day a member was added to the list in R's source, and
@@ -154,10 +162,19 @@ see the guard job), in three steps:
 
 1. `scripts/prior.R` fetches the published `r-base.db` and `manifest.json` from the rolling
    `current` release.
-2. `scripts/update.R` brings the accounts and the commits up to date, then reads the releases that
-   have no `rbase_read_state` row, oldest first, at most 40. Last it writes R Core
+2. `scripts/update.R` brings the accounts and the commits up to date, with the lines of the commits of
+   the last week, then reads the releases that have no `rbase_read_state` row, oldest first, at most
+   40. Last it writes R Core
    (`rbase_core_members`) and the credits (`rbase_commit_credits`) anew, from what is stored.
 3. `scripts/publish.R` publishes `manifest.json` on every run, and `r-base.db` when it changed.
+
+Only a run from `main` publishes. To try a change, start the workflow from its branch: it does all the
+work on a copy of the published database, and keeps the result with the run for three days as the
+artifact `trial`. `-f publish=no` makes a run from `main` a trial too.
+
+```
+gh workflow run update.yml --repo r-observatory/r-base --ref my-branch
+```
 
 Per-release rows (`rbase_releases`, `rbase_package_releases`, `rbase_recommended`) accumulate
 across runs; `rbase_packages` and `rbase_authors` are rebuilt from all stored releases each run,
@@ -404,6 +421,68 @@ name either.
 
 The job summary names an account that commits and is not in the file. Add a line for it.
 
+### Lines by commit
+
+`scripts/commit_lines.R` counts the lines that each commit added and deleted, as git does: a line that
+was changed is one deleted and one added. Binary files have no lines. The log is the one that the
+commits come from, R's trunk without the commits made on branches.
+
+`data/line-kinds.tsv` says what kind a file is. Each line is a rule: the kind, a regular expression for
+the path, a file it decides, and why. The first rule that fits decides, so the order matters. The kind
+is that of the path after the commit. The places of `bundled` come from `doc/COPYRIGHTS` and its
+companions for Windows and the Mac, and from the headers of the files. If you think a rule is wrong,
+change its line, and its example if need be. The tests check that each example is decided by its own
+rule, and the next run counts all commits again.
+
+Much of R's history is files that moved and code that was laid out anew. Three rules keep that out:
+
+- A line in which only white space changed does not count. That leaves out new indents and line ends.
+- A file that moved counts only the lines that differ. git takes two files for one when they are at
+  least half the same. There is no limit on how many files it compares (`-l0`).
+- A copy counts only the lines that differ from the file it was made from. When a file is deleted and
+  one like it stays, only its own lines count. So a move in two commits, first the copy and then the
+  end of the old file, counts as little as a move in one.
+
+These rules can't tell who wrote a line. Keep in mind:
+
+- The first commit, of September 1997, holds all that R was by then, and a shared account made it.
+- An import, such as a package that became part of R, counts as new lines for who committed it. So does
+  a patch that somebody sent in, and the work on a branch when it is merged into the trunk.
+- A change to every file, such as a new notice of copyright, counts like any other.
+- A file that is deleted and comes back in a later commit counts both times. When a file is split, what
+  went to the new file counts as deleted from the old one and not as added.
+- The rules for `bundled` take a file whole. R's own changes to zlib count as `bundled`, and code that
+  was taken into a file of R's own counts as R's.
+
+The whole log is read when no lines are stored, or when the rules or git's options changed
+(`rbase_line_rules` has their hash). That takes some minutes and 400 MB. Every other run reads the
+commits from a week before the newest stored one again. Like the rest of the log, the lines leave out the
+oldest commits of such a short copy, in which git shows every file of R as new.
+
+### Tests of a release
+
+`scripts/release_tests.R` counts R's own tests in each release, from its tarball. The scripts are parsed
+and never run. `place` is `r` for the folder `tests/` of R, and otherwise the package whose folder it is.
+
+- `files` are the scripts in the folder itself: `.R`, `.Rin`, which R makes into scripts when it runs
+  the tests, and `.RR`, which the package parallel runs only when asked to. Scripts in folders below it
+  are not counted. They belong to small packages that tests install, or to C programs.
+- `lines` are the lines of these scripts that are neither blank nor only a comment. The `loc_tests` of
+  `rbase_code_summary` counts all lines, so it is higher.
+- `checks` are the calls to `stopifnot()` and to functions whose names start with `assert`, those of the
+  package tools and those that a script makes for itself. A call to `stop()` is not counted, because
+  the tests also make errors on purpose. It is NULL when a script of the folder can't be parsed. No
+  release up to 4.6.2 has one.
+- `saved_outputs` are the files named `.save`, also those for the examples in the help pages, and the
+  plots that grDevices keeps to compare with.
+
+The first tests came with R 0.62.1, the first `stopifnot()` with 1.2.0, and tests of a package with
+1.9.1. The releases before 0.62.1 have a row with 0 files, so that no tests and not counted differ.
+
+A release gets its row when it is read. One that was stored before the table was there is downloaded
+again for it, with a wait between two downloads. If that fails, the job summary says so, and the next
+run tries again.
+
 ### Credits in commits
 
 `scripts/credits.R` reads the subjects in `rbase_commits`. A first and last name counts when it
@@ -446,7 +525,7 @@ When a line is taken out again, the name comes back only in the commits that are
 Each run reads those from a week before the newest stored one again, so they show it too. All older
 ones keep `[name removed]`, and the person has no credit for them. Tried with a person credited in 103
 commits: 8 came back. The others need the whole log read again, which a run does only when
-`rbase_commits` is empty.
+`rbase_commits` is empty or the rules for [lines](#lines-by-commit) changed.
 
 An e-mail address is taken out before a subject is stored. One in brackets behind a name goes with
 its brackets, and `[address removed]` stands for any other. An address ends in a top-level domain

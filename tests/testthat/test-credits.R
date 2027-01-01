@@ -322,7 +322,8 @@ test_that("a line taken out again brings the name back in the commits that are r
     all$committed_at[1] <- "2026-12-01T10:00:00+00:00"
     out$commits <- function(since_date) {
       new <- as.Date(substr(all$committed_at, 1, 10)) >= (if (is.null(since_date)) "1997-01-01" else since_date)
-      list(commits = all[new, ], touched = data.frame(revision = all$revision[new], package = "stats"))
+      list(commits = all[new, ], touched = data.frame(revision = all$revision[new], package = "stats"),
+           lines = data.frame(revision = all$revision[new], kind = "r", files = 1L, added = 1L, deleted = 0L))
     }
     out
   }

@@ -1,0 +1,39 @@
+kind	files	example	why
+other	(^|/)(GNU)?[Mm]akefile[^/]*$	src/main/Makefile.in	Instructions for make, wherever they lie.
+translations	\.(po|pot|mo|gmo)$	src/library/base/po/R-de.po	The messages of R in other languages, and the lists of messages to translate that a program takes from the code.
+translations	^src/gnuwin32/installer/[^/]+\.isl$	src/gnuwin32/installer/Korean.isl	The texts of the Windows installer in other languages.
+bundled	^src/extra/	src/extra/zlib/inflate.c	zlib, bzip2, xz, PCRE, TRE, trio, libintl, XDR, BLAS, time zone code, GraphApp and others. R's own changes to them count here too.
+bundled	^src/modules/lapack/[^/]+\.f(90)?$	src/modules/lapack/dlapack.f	LAPACK, by doc/COPYRIGHTS. R's own part is Lapack.c beside it.
+bundled	^src/library/Recommended/	src/library/Recommended/MASS_7.3-65.tar.gz	The recommended packages, which are developed elsewhere.
+bundled	^src/(regex|f2clib)/|^src/main/R?regex\.[ch]$|^src/include/regex\.h$|(^|/)f2c(\.h$|/)	src/main/regex.c	Two libraries for regular expressions that R had before TRE, and the library of the f2c program.
+bundled	^src/main/(acosh|alloca|apse|asinh|atanh|mkdtemp|strdup|vsnprintf|xspline)\.[ch]$|^src/main/(Rstrptime|valid_utf8)\.h$	src/main/Rstrptime.h	Single files from the GNU C library, Xfig, PCRE and others, by doc/COPYRIGHTS and their own headers.
+bundled	^src/(main|modules/vfonts)/g_[^/]+$	src/modules/vfonts/g_her_glyph.c	The Hershey fonts from GNU plotutils, by the files' headers.
+bundled	(^|/)(rotated|dlfcn-darwin|hpdlfcn)\.[ch]$|^src/include/vg/	src/modules/X11/rotated.c	Rotated text for X11, dlopen() for old systems, and the headers of valgrind.
+bundled	^src/modules/internet/nano(ftp|http)\.c$	src/modules/internet/nanohttp.c	Downloads by http and ftp from libxml2, by the files' headers.
+bundled	^src/appl(\.[cf]|\.new)?/(blas|cmplxblas|zblas|zgemm|d(ch|pb|po|sv|tr)[a-z]+|dqrdc2?|dqrsl|z(hi|si)[a-z]+|eigen|fmin|integrate|lbfgsb|uncmin|zeroin)\.[cf]$	src/appl/dqrdc.f	BLAS, LINPACK, EISPACK, QUADPACK and other numerical routines published on Netlib, in Fortran or translated to C.
+bundled	^src/library/[^/]+/src/(alnorm|bsplvd|bvalu[es]|dpb(fa|sl)|fexact|hclust|kmns|loess[cf]|nscor|portsrc|ppnd|ppr|prho|q?sbart|sgram|sinerp|sslvrg|starma|stl|stxwx|swilk)\.[cf]$	src/library/stats/src/portsrc.f	Published algorithms for statistics, in Fortran or translated to C: PORT, loess, ppr, stl, smoothing splines and those of Applied Statistics and the ACM.
+bundled	^src/library/parallel/src/RngStream\.[ch]$|^src/library/tools/src/(md5|sha256)\.[ch]$	src/library/tools/src/md5.c	Streams of random numbers and checksums, by doc/COPYRIGHTS.
+bundled	^src/gnuwin32/(getline|graphapp|math|regex|unzip|xdr)/|^src/gnuwin32/(malloc|dos_w?glob|e_pow|psignal)\.[chS]$	src/gnuwin32/graphapp/gdraw.c	Libraries of the Windows version before they moved to src/extra, and single files from elsewhere, by src/gnuwin32/COPYRIGHTS.win.
+bundled	^src/gnuwin32/front-ends/(SC_|bdx|com_util|rp|untgz)[^/]*$	src/gnuwin32/front-ends/rproxy_impl.c	The parts of the (D)COM server for Windows, by src/gnuwin32/COPYRIGHTS.win.
+bundled	^src/macintosh/(dll|extra|waste|zlib)/	src/macintosh/waste/WETabs.c	Libraries and sample code of the version for the classic Mac OS, by src/macintosh/COPYRIGHTS.mac.
+bundled	^afm/|^src/library/grDevices/inst/(CID|afm|fonts|icc)/	src/library/grDevices/inst/afm/Helvetica.afm	Fonts and their measures, by doc/COPYRIGHTS.
+bundled	^doc/html/(katex/|katex-check|prism)|^doc/manual/(texinfo|epsf)\.tex$	doc/html/katex/katex.js	KaTeX and Prism for the help pages, and the macros of Texinfo.
+bundled	^share/perl/(File|Text)/|^src/library/tcltk/exec/[^/]+\.tcl$	src/library/tcltk/exec/widget.tcl	Modules for Perl and Tcl.
+bundled	^share/encodings/|^share/texmf/(?!.*(Rd|Sweave)\.sty$)	share/texmf/bibtex/bib/RJournal.bib	Tables of characters, LaTeX styles, and the references of R News and the R Journal.
+bundled	^share/licenses/(?!license\.db$)|(^|/)(COPYING|copying|copylib|copyrght|LICEN[CS]E|License\.)[^/]*$	share/licenses/GPL-3	The texts of licences.
+bundled	(^|/)(config\.(guess|rpath|sub)|install-sh|ltconfig|ltmain\.sh|mdate-sh|missing|mkinstalldirs|help2man[^/]*|install-info[^/]*|texi2dvi)$|^m4/(codeset|gettext[^/]*|gnome[^/]*|libglade|libtool|lt[^/]*|openmp|stat-time)\.m4$	tools/ltmain.sh	The tools that GNU projects copy into their sources.
+generated	(^|/)configure$|^aclocal\.m4$|^date-stamp$|^src/include/(config\.h|stamp-h)\.in$|^src/gnuwin32/fixed/h/config(64)?\.h$|^src/macintosh/config\.mac\.h$|^src/library/methods/confDESCRIPTION$	configure	What Autoconf and its companions write, and the copies of it for Windows and the Mac.
+generated	(^|/)gram(Rd|Latex)?\.c$	src/main/gram.c	The parsers that Bison writes. People write gram.y, gramRd.y and gramLatex.y.
+generated	^src/main/rlocale_[a-z]+\.h$|^src/modules/X11/rlogo_icon\.h$	src/main/rlocale_data.h	Tables made from those of Unicode, and a picture as C code.
+generated	\.(save|sav)$|^src/library/[^/]+/tests/ref[^/]*/	tests/reg-tests-2.Rout.save	What tests printed and drew, kept to compare with.
+generated	\.(eps|glade|hqx|nib|ps|xib|xml)$	src/macintosh/cwpro/R.mcp.hqx	Plots, project files and windows that other programs saved as text.
+generated	^FAQ$|^doc/html/(NEWS[^/]*|R-admin|faq)\.html$|^doc/html/search/index\.txt$|(^|/)(rw-FAQ|rmac-FAQ|RMacOSX-FAQ|rwin|rmac)\.html$|^src/gnuwin32/rw-faq$	doc/html/NEWS.2.html	Manuals and lists of changes made into text or HTML.
+tests	^(src/library/[^/]+/)?tests/	tests/reg-tests-1e.R	R's own tests and those of its packages, with their data.
+help	\.(Rd|Rnw|Snw|Rnw-[a-z]+|nw|texi)$|^src/library/[^/]+/(man|vignettes|inst/doc)/|^doc/manual/|^Attic/mansrc/	src/library/stats/man/lm.Rd	Help pages, vignettes and manuals.
+help	^(doc/)?(O*NEWS|CHANGES)[^/]*$|^src/gnuwin32/CHANGES[^/]*$|^src/macintosh/(CHANGES|NEWS)[^/]*$	doc/NEWS.3	The lists of changes, which are an Rd file today.
+help	^(doc/)?html/.*\.html$|^share/bibliographies/	doc/html/about.html	The pages around the help, and the references that it cites.
+other	^src/library/[^/]+/data/	src/library/datasets/data/iris.R	Datasets, which are values also where the file is an R script.
+r	^src/library/[^/]+/(R|demo)/|^src/library/profile/|^(src/library|share|demos)/.*\.[RrSsq]$	src/library/stats/R/lm.R	The R code of R's packages, with their demos and what R runs when it starts.
+r	^demos/[^/]+/[^./]+$|^src/gnuwin32/.*\.[Rr]$|^src/(macintosh|modules)/.*\.R$	src/gnuwin32/installer/WiXins.R	Other R code: old demos, and scripts for Windows and the Mac.
+compiled	^(src|demos|include\.old)/.*\.(c|cc|cpp|cxx|f|f90|h|hpp|m|mm|S|y)$|^src/include/[^/]+\.h0?\.in$	src/main/eval.c	C, C++, Fortran, Objective-C and assembler, their headers, and the grammars that Bison reads.
+other		src/scripts/check.in	All the rest: shell and Perl scripts, NAMESPACE and DESCRIPTION files, settings, lists and notes.

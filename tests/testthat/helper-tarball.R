@@ -6,12 +6,13 @@
 # (NULL for nowhere); `common_lines` replaces the default code written to it; `latin1` adds a Latin-1 byte to that file. `bare` packages
 # get a folder holding only an INDEX file, no DESCRIPTION. `unversioned` names
 # become <name>.tgz links beside the versioned recommended files. `core` names the members of
-# R Core in its doc/AUTHORS (NULL for no such file, NA for one in other words).
+# R Core in its doc/AUTHORS (NULL for no such file, NA for one in other words). `files` are more
+# files, named by their path in the tarball.
 make_r_tarball <- function(dir, version, packages, recommended = character(),
                            vr = NULL, separate_recommended = FALSE,
                            defaults_in = "profile/Common.R", bare = character(),
                            unversioned = character(), latin1 = FALSE, common_lines = NULL,
-                           r_code = list(), namespace = list(), core = NULL) {
+                           r_code = list(), namespace = list(), core = NULL, files = list()) {
   if (!is.null(vr)) recommended <- c(recommended, VR = vr)
   stage <- withr::local_tempdir(.local_envir = parent.frame())
   top <- file.path(stage, paste0("R-", version))
@@ -33,6 +34,10 @@ make_r_tarball <- function(dir, version, packages, recommended = character(),
   for (p in names(r_code)) {
     dir.create(file.path(lib, p, "R"), recursive = TRUE, showWarnings = FALSE)
     writeLines(r_code[[p]], file.path(lib, p, "R", "code.R"))
+  }
+  for (f in names(files)) {
+    dir.create(dirname(file.path(top, f)), recursive = TRUE, showWarnings = FALSE)
+    writeLines(files[[f]], file.path(top, f))
   }
   for (p in names(namespace)) writeLines(namespace[[p]], file.path(lib, p, "NAMESPACE"))
   if ("base" %in% packages) {
