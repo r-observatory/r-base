@@ -481,7 +481,8 @@ The first tests came with R 0.62.1, the first `stopifnot()` with 1.2.0, and test
 
 A release gets its row when it is read. One that was stored before the table was there is downloaded
 again for it, with a wait between two downloads. If that fails, the job summary says so, and the next
-run tries again.
+run tries again. A change to how tests are counted reaches the stored releases only when they are
+[read again](#reading-a-release-again).
 
 ### Credits in commits
 
