@@ -468,7 +468,15 @@ These rules can't tell who wrote a line. Keep in mind:
 The whole log is read when no lines are stored, or when the rules or git's options changed
 (`rbase_line_rules` has their hash). That takes some minutes and 400 MB. Every other run reads the
 commits from a week before the newest stored one again. Like the rest of the log, the lines leave out the
-oldest commits of such a short copy, in which git shows every file of R as new.
+oldest commits of such a short copy, in which git shows every file of R as new. A run that reads the whole
+log and finds no line at all stops.
+
+There is a known fault in reading the last week, which is older than the lines. When a branch ended
+before that week and is merged in it, git makes the merge one of the oldest commits of the short copy.
+The merge is then left out, and so is every commit before it. Those that no run has read yet are missing
+from `rbase_commits` too, until a run reads the whole log. We know of no case: in the nine merges since
+2019 that we found, the branch ended less than a day before. To repair it, `read_commits()` has to check
+that it reached the newest stored commit, and if not, clone again from an earlier date.
 
 ### Tests of a release
 

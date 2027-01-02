@@ -88,6 +88,9 @@ replace_releases <- function(con, table, df, versions) {
 # commits are all there are, and their lines, counted by these rules, replace the whole table.
 upsert_commits <- function(con, commits, touched, lines, rules = NULL) {
   if (nrow(commits) == 0L) return(invisible(NULL))
+  if (!is.null(rules) && nrow(lines) == 0L) {
+    stop("the whole log was read and git listed no line in any of ", nrow(commits), " commits")
+  }
   DBI::dbWithTransaction(con, {
     DBI::dbExecute(con, "INSERT OR REPLACE INTO rbase_commits
                          (revision, sha, committed_at, account, subject) VALUES (?, ?, ?, ?, ?)",
@@ -434,7 +437,7 @@ change_snapshot <- function(con) {
   read <- function(t) DBI::dbGetQuery(con, sprintf("SELECT * FROM %s ORDER BY rowid", t))
   c(lapply(c("rbase_releases", "rbase_package_releases", "rbase_recommended", "rbase_packages",
              "rbase_authors", "rbase_core_members", "rbase_core_listed", "rbase_accounts",
-             "rbase_commit_credits"), read),
+             "rbase_commit_credits", "rbase_line_rules"), read),
     DBI::dbGetQuery(con, "SELECT subject FROM rbase_commits ORDER BY revision"),
     DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_commit_packages"),
     DBI::dbGetQuery(con, "SELECT * FROM rbase_commit_lines ORDER BY revision, kind"),

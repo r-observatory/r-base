@@ -448,3 +448,40 @@ test_that("the whole log is read when its lines were never counted, or by other 
   expect_identical(io$since(), list(NULL))
   expect_setequal(commit_lines_of(out)$kind, c("other", "r"))
 })
+
+test_that("new rules that alter no line are stored, so that the next run reads the last week only", {
+  out <- withr::local_tempdir()
+  suppressMessages(run_update(fake_io("4.6.2", commits = 2L), out))
+  first <- commit_lines_of(out)
+  io <- fake_io("4.6.2", commits = 2L, line_rules = "other rules")
+  # Only a changed database is published, and without the new id the log would be read again every day.
+  expect_true(suppressMessages(run_update(io, out))$changed)
+  expect_identical(commit_lines_of(out), first)
+  expect_false(suppressMessages(run_update(io, out))$changed)
+  expect_identical(io$since(), list(NULL, as.Date("2026-12-05")))
+})
+
+test_that("a run that reads the whole log and finds no line stops, and keeps what is stored", {
+  no_lines <- function(io) {
+    commits <- io$commits
+    io$commits <- function(since_date) {
+      got <- commits(since_date)
+      got$lines <- got$lines[0L, ]
+      got
+    }
+    io
+  }
+  out <- withr::local_tempdir()
+  expect_error(suppressMessages(run_update(no_lines(fake_io("4.6.2", commits = 2L)), out)), "no line in any of 2 commits")
+  expect_false(file.exists(file.path(out, "manifest.json")))
+
+  suppressMessages(run_update(fake_io("4.6.2", commits = 2L), out))
+  first <- commit_lines_of(out)
+  again <- no_lines(fake_io("4.6.2", commits = 2L, line_rules = "other rules"))
+  expect_error(suppressMessages(run_update(again, out)), "no line in any of 2 commits")
+  expect_false(file.exists(file.path(out, "manifest.json")))
+  expect_identical(commit_lines_of(out), first)
+  expect_identical(query(out, "SELECT rules FROM rbase_line_rules")$rules, "the rules")
+  # A week without a line is no fault.
+  expect_no_error(suppressMessages(run_update(no_lines(fake_io("4.6.2", commits = 2L)), out)))
+})
