@@ -462,10 +462,13 @@ no kind that people write. But somebody looks at each difference before it is sa
 changes only such files is work all the same. To leave out the commits in which only programs wrote, leave
 out those whose rows are all `generated`, and keep those without a row.
 
-A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and a
-nightly program made 95 of the 109 commits to `RJournal.bib`. Both are `generated` throughout. `FAQ` is
-`other`: a program makes it from `R-FAQ.texi`, but until December 1999 it was the only copy of its text in
-R's source.
+A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and
+`aclocal.m4` and `config.h.in` until October 2000. A nightly program made 95 of the 109 commits to
+`RJournal.bib`. All four are `generated` throughout. `FAQ` is `other`: a program makes it from
+`R-FAQ.texi`, but until December 1999 it was the only copy of its text in R's source.
+
+Nor can it tell a release script's commits from a person's to the same files. About 40 commits come at
+such a script's fixed times, a new heading in `NEWS` or a new number in `VERSION`, and count like any other.
 
 Much of R's history is files that moved and code that was laid out anew. Three rules keep that out:
 
