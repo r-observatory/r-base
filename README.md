@@ -460,8 +460,10 @@ These rules can't tell who wrote a line. Keep in mind:
 - An import, such as a package that became part of R, counts as new lines for who committed it. So does
   a patch that somebody sent in, and the work on a branch when it is merged into the trunk.
 - A change to every file, such as a new notice of copyright, counts like any other.
-- A file that is deleted and comes back in a later commit counts both times. When a file is split, what
-  went to the new file counts as deleted from the old one and not as added.
+- A file that is deleted and comes back in a later commit counts both times.
+- When a file is split, the lines that went to the new file count as deleted from the old one. Whether
+  they count as added too depends on how many they are. If the new file has at least half of the old one,
+  git takes it for a copy, and they don't. If it has less, git sees a new file, and they do.
 - The rules for `bundled` take a file whole. R's own changes to zlib count as `bundled`, and code that
   was taken into a file of R's own counts as R's.
 

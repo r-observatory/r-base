@@ -145,6 +145,41 @@ test_that("a move in two commits counts neither the copy nor the end of the old 
   expect_identical(got, rows(c(1, 2), "r", 1, c(20, 1), 0))
 })
 
+test_that("what a copy lacks of its source is not deleted", {
+  got <- lines_of(
+    function() put("src/library/base/R/a.R", code(20)),
+    function() put("src/library/stats/R/a.R", c(code(15), "new", "new2")))
+  expect_identical(got, rows(1:2, "r", 1, c(20, 2), 0))
+})
+
+test_that("lines that go to a new file count as deleted, and as added when it has less than half of the old one", {
+  split_at <- function(n) {
+    lines_of(
+      function() put("src/library/base/R/a.R", code(100)),
+      function() { put("src/library/base/R/a.R", code(100 - n, n + 1)); put("src/library/base/R/b.R", code(n)) })
+  }
+  expect_identical(split_at(40), rows(1:2, "r", 1:2, c(100, 40), c(0, 40)))
+  expect_identical(split_at(60), rows(1:2, "r", 1, c(100, 0), c(0, 60)))
+})
+
+test_that("a merge has the lines it brings to the trunk, and the commits of its branch have none", {
+  git <- function(...) git_lines(shQuote(c("-c", "user.name=svn", "-c", "user.email=svn@example.org", ...)))
+  got <- lines_of(
+    function() put("src/library/base/R/a.R", code(20)),
+    function() {
+      git("checkout", "--quiet", "-b", "feature")
+      put("src/library/base/R/a.R", c(code(19), "changed"))
+      put("src/library/base/man/a.Rd", c("one", "two", "three"))
+      git("add", "-A")
+      git("commit", "--quiet", "-m", "Work\n\ngit-svn-id: https://svn.r-project.org/R/branches/feature@90 00db46b3")
+      git("checkout", "--quiet", "trunk")
+      put("src/main/x.c", c("int x;", "int y;"))
+    },
+    # make_history() commits the merge.
+    function() git("merge", "--quiet", "--no-ff", "--no-commit", "feature"))
+  expect_identical(got, rows(c(1, 2, 3, 3), c("r", "compiled", "help", "r"), 1, c(20, 2, 3, 1), c(0, 0, 0, 1)))
+})
+
 test_that("a removed file counts only the lines that are in no file that stays", {
   got <- lines_of(
     function() { put("src/main/a.c", code(20)); put("src/main/own.c", code(5, 100)) },

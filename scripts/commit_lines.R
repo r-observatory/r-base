@@ -45,7 +45,7 @@ read_git <- function(args, input) {
 # its parent, and only the files that the parent has and that are like one in the commit.
 read_line_changes <- function(dir, shas, back = FALSE) {
   if (!length(shas)) return(parse_line_changes(""))
-  parse_line_changes(read_git(c("-C", dir, "log", "--no-walk=unsorted", "--stdin", "--first-parent",
+  parse_line_changes(read_git(c("-C", dir, "log", "--no-walk=unsorted", "--stdin",
                                 "--diff-merges=first-parent", "--format=%x1e%H", LINE_OPTIONS,
                                 if (back) c("-R", "--diff-filter=CR")), shas))
 }
