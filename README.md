@@ -434,6 +434,17 @@ companions for Windows and the Mac, and from the headers of the files. If you th
 change its line, and its example if need be. The tests check that each example is decided by its own
 rule, and the next run counts all commits again.
 
+`generated` is for files that a program makes from something else, or all by itself. Where R's source has
+both, the one that people write has the kind of its content: `gram.y` is `compiled` and `gram.c` is
+`generated`. The compiler is the same. People write `noweb/compiler.nw`, which has the R code and its
+explanation in one file, so it is `r` as a whole, and `cmp.R`, which is taken out of it, is `generated`.
+Windows and project files that somebody made in another program and saved are `other`, because R's source
+has nothing else that they come from. So is the `config.h` for Windows `compiled`: it is changed by hand,
+since `configure` does not run there.
+
+A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and `FAQ`
+was the only copy of its text in R's source until December 1999. Both are `generated` throughout.
+
 Much of R's history is files that moved and code that was laid out anew. Three rules keep that out:
 
 - A line in which only white space changed does not count. That leaves out new indents and line ends.
