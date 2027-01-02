@@ -168,9 +168,12 @@ see the guard job), in three steps:
    (`rbase_core_members`) and the credits (`rbase_commit_credits`) anew, from what is stored.
 3. `scripts/publish.R` publishes `manifest.json` on every run, and `r-base.db` when it changed.
 
-Only a run from `main` publishes. To try a change, start the workflow from its branch: it does all the
-work on a copy of the published database, and keeps the result with the run for three days as the
-artifact `trial`. `-f publish=no` makes a run from `main` a trial too.
+To try a change, start the workflow from its branch. Such a run does all the work on a copy of the
+published database, publishes nothing, and keeps the result with the run for three days as the artifact
+`trial`. `-f publish=no` makes a run from `main` a trial too.
+
+A run uses the workflow file of its own branch. In a branch that started before trials came to `main`,
+that is the old file, and a run from it publishes. Merge `main` into the branch first.
 
 ```
 gh workflow run update.yml --repo r-observatory/r-base --ref my-branch
