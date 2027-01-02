@@ -19,10 +19,10 @@ bundled	^src/macintosh/(dll|extra|waste|zlib)/	src/macintosh/waste/WETabs.c	Libr
 bundled	^afm/|^src/library/grDevices/inst/(CID|afm|enc|fonts|icc)/	src/library/grDevices/inst/afm/Helvetica.afm	Fonts with their measures and encodings, by doc/COPYRIGHTS.
 bundled	^doc/html/(katex/|katex-check|prism)|^doc/manual/(texinfo|epsf)\.tex$	doc/html/katex/katex.js	KaTeX and Prism for the help pages, and the macros of Texinfo.
 bundled	^share/perl/(File|Text)/|^src/library/tcltk/exec/[^/]+\.tcl$	src/library/tcltk/exec/widget.tcl	Modules for Perl and Tcl.
-bundled	^share/encodings/|^share/texmf/(?!.*(Rd|Sweave)\.sty$)	share/texmf/bibtex/bib/RJournal.bib	Tables of characters, LaTeX styles, and the references of R News and the R Journal.
+generated	^(BUGS|date-stamp)$|^share/texmf/bibtex/bib/RJournal\.bib$	BUGS	Files that programs committed at a fixed time of day: the list of open reports, the date, and the articles of the R Journal.
+bundled	^share/encodings/|^share/texmf/(?!.*(Rd|Sweave)\.sty$)	share/texmf/bibtex/bib/Rnews.bib	Tables of characters, LaTeX styles, and the references of R News.
 bundled	^share/licenses/(?!license\.db$)|(^|/)(COPYING|copying|copylib|copyrght|LICEN[CS]E|License\.)[^/]*$	share/licenses/GPL-3	The texts of licences.
 bundled	(^|/)(config\.(guess|rpath|sub)|install-sh|ltconfig|ltmain\.sh|mdate-sh|missing|mkinstalldirs|help2man[^/]*|install-info[^/]*|texi2dvi)$|^m4/(codeset|gettext[^/]*|gnome[^/]*|libglade|libtool|lt[^/]*|openmp|stat-time)\.m4$	tools/ltmain.sh	The tools that GNU projects copy into their sources.
-generated	^(BUGS|date-stamp)$	BUGS	A list of the open reports and a file with the date, which programs committed every day.
 generated	(^|/)configure$|^ac(include|local)\.m4$|^src/include/(config\.h|stamp-h)\.in$|^src/library/methods/confDESCRIPTION$	configure	What Autoconf and its companions write, and the file that joined the macros of m4 for them.
 generated	(^|/)gram(Rd|Latex)?\.c$	src/main/gram.c	The parsers that Bison writes. People write gram.y, gramRd.y and gramLatex.y.
 generated	^src/library/compiler/R/cmp\.R$	src/library/compiler/R/cmp.R	The compiler, which a program takes out of noweb/compiler.nw. People write that file.

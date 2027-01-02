@@ -446,7 +446,8 @@ has nothing else that they come from. So is the `config.h` for Windows `compiled
 since `configure` does not run there.
 
 A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and `FAQ`
-was the only copy of its text in R's source until December 1999. Both are `generated` throughout.
+was the only copy of its text in R's source until December 1999. Of the 109 commits to `RJournal.bib`, a
+nightly program made 95. All three are `generated` throughout.
 
 Much of R's history is files that moved and code that was laid out anew. Three rules keep that out:
 
