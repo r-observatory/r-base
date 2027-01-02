@@ -397,3 +397,91 @@ test_that("a file is downloaded whole or not at all", {
   expect_error(download_whole(url("a.tgz"), dest), "downloaded length 4")
   expect_false(file.exists(dest))
 })
+
+commit_lines_of <- function(out) query(out, "SELECT * FROM rbase_commit_lines ORDER BY revision, kind")
+
+test_that("the lines of a commit that is read again replace those stored", {
+  out <- withr::local_tempdir()
+  suppressMessages(run_update(fake_io("4.6.2", commits = 2L), out))
+  first <- commit_lines_of(out)
+  expect_identical(first, data.frame(revision = c(1L, 1L, 2L, 2L), kind = c("help", "r", "help", "r"), files = 1L,
+                                     added = c(1L, 2L, 1L, 2L), deleted = c(0L, 1L, 0L, 1L)))
+  # The next run reads the newest commits again, and one has lost a kind.
+  io <- fake_io("4.6.2", commits = 2L)
+  commits <- io$commits
+  io$commits <- function(since_date) {
+    got <- commits(since_date)
+    got$lines <- got$lines[!(got$lines$revision == 2L & got$lines$kind == "help"), ]
+    got
+  }
+  expect_true(suppressMessages(run_update(io, out))$changed)
+  expect_identical(commit_lines_of(out), rows_of(first, -3L))
+  expect_false(suppressMessages(run_update(io, out))$changed)
+})
+
+test_that("the whole log is read when its lines were never counted, or by other rules", {
+  out <- withr::local_tempdir()
+  io <- fake_io("4.6.2", commits = 2L)
+  suppressMessages(run_update(io, out))
+  suppressMessages(run_update(io, out))
+  expect_identical(io$since(), list(NULL, as.Date("2026-12-05")))
+
+  # A database from before the lines were counted.
+  con <- update_db(out)
+  for (t in c("rbase_commit_lines", "rbase_line_rules")) DBI::dbExecute(con, paste("DROP TABLE", t))
+  DBI::dbDisconnect(con)
+  io <- fake_io("4.6.2", commits = 2L)
+  expect_true(suppressMessages(run_update(io, out))$changed)
+  expect_false(suppressMessages(run_update(io, out))$changed)
+  expect_identical(io$since(), list(NULL, as.Date("2026-12-05")))
+  expect_identical(nrow(commit_lines_of(out)), 4L)
+
+  # New rules: no row by the old ones stays.
+  io <- fake_io("4.6.2", commits = 2L, line_rules = "other rules")
+  commits <- io$commits
+  io$commits <- function(since_date) {
+    got <- commits(since_date)
+    got$lines$kind[got$lines$kind == "help"] <- "other"
+    got
+  }
+  suppressMessages(run_update(io, out))
+  expect_identical(io$since(), list(NULL))
+  expect_setequal(commit_lines_of(out)$kind, c("other", "r"))
+})
+
+test_that("new rules that alter no line are stored, so that the next run reads the last week only", {
+  out <- withr::local_tempdir()
+  suppressMessages(run_update(fake_io("4.6.2", commits = 2L), out))
+  first <- commit_lines_of(out)
+  io <- fake_io("4.6.2", commits = 2L, line_rules = "other rules")
+  # Only a changed database is published, and without the new id the log would be read again every day.
+  expect_true(suppressMessages(run_update(io, out))$changed)
+  expect_identical(commit_lines_of(out), first)
+  expect_false(suppressMessages(run_update(io, out))$changed)
+  expect_identical(io$since(), list(NULL, as.Date("2026-12-05")))
+})
+
+test_that("a run that reads the whole log and finds no line stops, and keeps what is stored", {
+  no_lines <- function(io) {
+    commits <- io$commits
+    io$commits <- function(since_date) {
+      got <- commits(since_date)
+      got$lines <- got$lines[0L, ]
+      got
+    }
+    io
+  }
+  out <- withr::local_tempdir()
+  expect_error(suppressMessages(run_update(no_lines(fake_io("4.6.2", commits = 2L)), out)), "no line in any of 2 commits")
+  expect_false(file.exists(file.path(out, "manifest.json")))
+
+  suppressMessages(run_update(fake_io("4.6.2", commits = 2L), out))
+  first <- commit_lines_of(out)
+  again <- no_lines(fake_io("4.6.2", commits = 2L, line_rules = "other rules"))
+  expect_error(suppressMessages(run_update(again, out)), "no line in any of 2 commits")
+  expect_false(file.exists(file.path(out, "manifest.json")))
+  expect_identical(commit_lines_of(out), first)
+  expect_identical(query(out, "SELECT rules FROM rbase_line_rules")$rules, "the rules")
+  # A week without a line is no fault.
+  expect_no_error(suppressMessages(run_update(no_lines(fake_io("4.6.2", commits = 2L)), out)))
+})

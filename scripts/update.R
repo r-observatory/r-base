@@ -14,11 +14,12 @@ UPDATE_DB <- "r-base.db"
 UPDATE_MANIFEST <- "manifest.json"
 
 # The tables this script owns. The copied writers create the code, dataset and
-# text tables. Three are pipeline state, like rbase_read_state: rbase_attached, the
+# text tables. Four are pipeline state, like rbase_read_state: rbase_attached, the
 # packages each release attaches at start-up, kept so rbase_packages can be rebuilt
 # from the stored releases; rbase_offered, the names a package offers in a release as
-# a JSON array, which compare_exports() reads; and rbase_core_listed, the members of R
-# Core that the releases after those in data/core-lists.tsv list.
+# a JSON array, which compare_exports() reads; rbase_core_listed, the members of R Core
+# that the releases after those in data/core-lists.tsv list; and rbase_line_rules, the id
+# of the rules that the lines in rbase_commit_lines were counted by.
 ensure_update_tables <- function(con) {
   for (sql in c(
     'CREATE TABLE IF NOT EXISTS rbase_releases (r_version TEXT NOT NULL PRIMARY KEY,
@@ -48,7 +49,12 @@ ensure_update_tables <- function(con) {
     'CREATE TABLE IF NOT EXISTS rbase_commit_packages (revision INTEGER NOT NULL,
        package TEXT NOT NULL, PRIMARY KEY (revision, package))',
     'CREATE TABLE IF NOT EXISTS rbase_commit_credits (revision INTEGER NOT NULL,
-       name TEXT NOT NULL, words TEXT, PRIMARY KEY (revision, name))')) {
+       name TEXT NOT NULL, words TEXT, PRIMARY KEY (revision, name))',
+    'CREATE TABLE IF NOT EXISTS rbase_commit_lines (revision INTEGER NOT NULL, kind TEXT NOT NULL,
+       files INTEGER, added INTEGER, deleted INTEGER, PRIMARY KEY (revision, kind))',
+    'CREATE TABLE IF NOT EXISTS rbase_line_rules (rules TEXT NOT NULL PRIMARY KEY)',
+    'CREATE TABLE IF NOT EXISTS rbase_release_tests (r_version TEXT NOT NULL, place TEXT NOT NULL,
+       files INTEGER, lines INTEGER, checks INTEGER, saved_outputs INTEGER, PRIMARY KEY (r_version, place))')) {
     DBI::dbExecute(con, sql)
   }
   # Added later, so a database published before lacks them.
@@ -78,9 +84,13 @@ replace_releases <- function(con, table, df, versions) {
   invisible(NULL)
 }
 
-# Insert or replace commits by revision, and replace each one's packages.
-upsert_commits <- function(con, commits, touched) {
+# Insert or replace commits by revision, and replace each one's packages and lines. With `rules`, the
+# commits are all there are, and their lines, counted by these rules, replace the whole table.
+upsert_commits <- function(con, commits, touched, lines, rules = NULL) {
   if (nrow(commits) == 0L) return(invisible(NULL))
+  if (!is.null(rules) && nrow(lines) == 0L) {
+    stop("the whole log was read and git listed no line in any of ", nrow(commits), " commits")
+  }
   DBI::dbWithTransaction(con, {
     DBI::dbExecute(con, "INSERT OR REPLACE INTO rbase_commits
                          (revision, sha, committed_at, account, subject) VALUES (?, ?, ?, ?, ?)",
@@ -93,6 +103,13 @@ upsert_commits <- function(con, commits, touched) {
                            VALUES (?, ?)",
                      params = unname(as.list(touched[, c("revision", "package")])))
     }
+    if (is.null(rules)) {
+      DBI::dbExecute(con, "DELETE FROM rbase_commit_lines WHERE revision = ?", params = list(commits$revision))
+    } else {
+      replace_table(con, "rbase_commit_lines", NULL)
+      replace_table(con, "rbase_line_rules", data.frame(rules = rules))
+    }
+    if (nrow(lines) > 0L) DBI::dbAppendTable(con, "rbase_commit_lines", lines)
   })
   invisible(NULL)
 }
@@ -131,8 +148,11 @@ left_out_notes <- function(left_out, corrections, commits) {
           "", sprintf("- Line %d: %s", left_out$line, did)), collapse = "\n")
 }
 
-# The commits run's start: a week before the newest stored one, or NULL for all history.
-commits_since <- function(con) {
+# The commits run's start: a week before the newest stored one, or NULL for all history, when none
+# is stored or the lines of those stored were not counted by these rules.
+commits_since <- function(con, rules) {
+  counted_by <- DBI::dbGetQuery(con, "SELECT rules FROM rbase_line_rules")$rules
+  if (!identical(counted_by, rules)) return(NULL)
   newest <- DBI::dbGetQuery(con, "SELECT MAX(committed_at) AS m FROM rbase_commits")$m
   if (is.na(newest)) return(NULL)
   as.Date(substr(newest, 1, 10)) - 7
@@ -333,6 +353,27 @@ read_core_lists <- function(con, io, releases, lists) {
   }))
 }
 
+# Count the tests of the releases that were stored before tests were counted. A release that cannot
+# be read is tried again by every run. This downloads each of them once more. CRAN's mirror turns
+# away whoever asks for many tarballs in a row (HTTP 429), so there is a wait between two.
+# @return what a person has to look at.
+read_missing_tests <- function(con, io) {
+  open <- DBI::dbGetQuery(con, "SELECT r_version, tarball FROM rbase_releases
+                                WHERE r_version NOT IN (SELECT r_version FROM rbase_release_tests) ORDER BY seq")
+  unlist(lapply(seq_len(nrow(open)), function(i) {
+    v <- open$r_version[i]
+    if (i > 1L && !is.null(io$rest)) io$rest()
+    tryCatch({
+      path <- download_with_retries(io, open$tarball[i])
+      on.exit(unlink(path))
+      replace_releases(con, "rbase_release_tests", read_release_tests(path, v), v)
+      NULL
+    }, error = function(e) {
+      sprintf("R %s: its tests could not be counted, and the next run tries again: %s", v, one_line(conditionMessage(e)))
+    })
+  }))
+}
+
 # Rewrite R Core and the credits, which need the releases and the commits stored.
 # R's AUTHORS has never dropped a member: one who leaves is listed as a former one. So when a stored
 # name is gone and another is new, it is most likely the same person with a new spelling, and
@@ -388,16 +429,19 @@ people_to_check <- function(con, credited) {
     })
 }
 
-# What decides whether the database is worth publishing: the tables rewritten
-# every run, the subjects of the commits, and how many packages they touched. Read
-# state is left out; it changes only when a release is read, and that counts on its own.
+# What decides whether the database is worth publishing: the tables rewritten every
+# run, the subjects of the commits, how many packages they touched, their lines, and the
+# tests of the releases. Read state is left out; it changes only when a release is read,
+# and that counts on its own.
 change_snapshot <- function(con) {
   read <- function(t) DBI::dbGetQuery(con, sprintf("SELECT * FROM %s ORDER BY rowid", t))
   c(lapply(c("rbase_releases", "rbase_package_releases", "rbase_recommended", "rbase_packages",
              "rbase_authors", "rbase_core_members", "rbase_core_listed", "rbase_accounts",
-             "rbase_commit_credits"), read),
+             "rbase_commit_credits", "rbase_line_rules"), read),
     DBI::dbGetQuery(con, "SELECT subject FROM rbase_commits ORDER BY revision"),
-    DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_commit_packages"))
+    DBI::dbGetQuery(con, "SELECT COUNT(*) AS n FROM rbase_commit_packages"),
+    DBI::dbGetQuery(con, "SELECT * FROM rbase_commit_lines ORDER BY revision, kind"),
+    DBI::dbGetQuery(con, "SELECT * FROM rbase_release_tests ORDER BY r_version, place"))
 }
 
 # Stop when today's list is short: it holds no release, or lacks one that is stored.
@@ -419,11 +463,12 @@ check_release_list <- function(con, releases) {
 #'
 #' @param io list of functions the run reads the outside world through, so tests can
 #'   replace them: rhub(), listings(majors), download(file) -> local path, authors_text(),
-#'   commits(since_date) -> list(commits, touched), analyzer(path, r_version, released),
+#'   commits(since_date) -> list(commits, touched, lines), analyzer(path, r_version, released),
 #'   and optionally extra_releases() (default the function of that name), accounts()
 #'   (default account_names()), people() (default people_files()),
-#'   pause(n), the wait after a download's n-th failure, and dictionary(), the rows of
-#'   data_dictionary (default none).
+#'   line_rules() (default the function of that name), pause(n), the wait after a download's
+#'   n-th failure, rest(), the wait between the downloads for the tests, and dictionary(),
+#'   the rows of data_dictionary (default none).
 #' @param out_dir where the published r-base.db and manifest.json are (if any) and
 #'   where this run's are left.
 #' @param budget_releases the most releases to read this run.
@@ -469,14 +514,16 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   people <- if (!is.null(io$people)) io$people() else people_files()
   left_out <- all_spellings(Filter(is_full_name, people$left_out$name), people$corrections)
   clean <- function(text) without_names(without_addresses(text), left_out)
-  got <- io$commits(commits_since(con))
+  rules <- if (!is.null(io$line_rules)) io$line_rules() else line_rules()
+  since <- commits_since(con, rules)
+  got <- io$commits(since)
   notes <- c(notes, left_out_notes(people$left_out, people$corrections,
                                    rbind(DBI::dbGetQuery(con, "SELECT revision, subject FROM rbase_commits"),
                                          got$commits[c("revision", "subject")])))
   # The stored ones first: the commits of the last week come again, and replace theirs.
   cleaned <- clean_stored_subjects(con, clean)
   got$commits$subject <- clean(got$commits$subject)
-  upsert_commits(con, got$commits, got$touched)
+  upsert_commits(con, got$commits, got$touched, got$lines, rules = if (is.null(since)) rules)
 
   # r_releases numbers the full list; keep stored releases in step.
   stored <- DBI::dbGetQuery(con, "SELECT r_version FROM rbase_releases")$r_version
@@ -532,7 +579,7 @@ run_update <- function(io, out_dir, budget_releases = 40L, reread = character())
   if (length(failed)) stop_unread(failed, because)
 
   rebuild_from_releases(con)
-  notes <- c(notes, read_core_lists(con, io, releases, people$core_lists),
+  notes <- c(notes, read_missing_tests(con, io), read_core_lists(con, io, releases, people$core_lists),
              write_people(con, members, people, releases))
   # SQLite keeps an old text in the space its row leaves, so write the file anew.
   if (cleaned) DBI::dbExecute(con, "VACUUM")
@@ -570,13 +617,14 @@ download_with_retries <- function(io, file) {
 }
 
 # Download a release and read its tarball.
-# @return list(paths, read), or list(failed), why it could not be.
+# @return list(paths, read, tests), or list(failed), why it could not be.
 fetch_release <- function(io, rel) {
   paths <- character()
   tryCatch({
     paths <- download_with_retries(io, rel$tarball)
     if (!is.na(rel$recommended_tarball)) paths <- c(paths, download_with_retries(io, rel$recommended_tarball))
-    list(paths = paths, read = read_tarball(paths[1], rel$r_version, paths[2]))
+    list(paths = paths, read = read_tarball(paths[1], rel$r_version, paths[2]),
+         tests = read_release_tests(paths[1], rel$r_version))
   }, error = function(e) {
     unlink(paths)
     list(failed = paste("could not be downloaded or read:", conditionMessage(e)))
@@ -635,6 +683,7 @@ store_release <- function(con, io, rel, got) {
     replace_releases(con, "rbase_attached", if (length(got$read$attached)) {
       data.frame(r_version = v, package = unique(got$read$attached), stringsAsFactors = FALSE)
     }, v)
+    replace_releases(con, "rbase_release_tests", got$tests, v)
   })
   write_read_state(con, state[, .READ_STATE_COLS])
   now <- newest_code(con)
@@ -722,6 +771,7 @@ real_io <- function() {
       download_whole(sprintf("%s/R-%s/%s", CRAN_BASE, major, file), tempfile(fileext = paste0("-", file)))
     },
     pause = function(n) Sys.sleep(15 * n),
+    rest = function() Sys.sleep(3),
     authors_text = function() readLines(AUTHORS_URL, warn = FALSE),
     commits = function(since_date) read_commits("https://github.com/wch/r-source", since_date),
     analyzer = analyze_release,
@@ -729,12 +779,13 @@ real_io <- function() {
 }
 
 if (sys.nframe() == 0L) {
-  for (f in c("config", "helpers", "releases", "tarball", "people", "credits", "commits", "context", "binary")) {
+  for (f in c("config", "helpers", "releases", "tarball", "people", "credits", "commit_lines", "commits",
+              "context", "binary")) {
     source(file.path("scripts", paste0(f, ".R")))
   }
   for (f in sort(list.files("scripts/metrics", pattern = "\\.R$", full.names = TRUE))) source(f)
-  for (f in c("release_text", "export", "r_code", "data_scripts", "analyze", "dictionary",
-              "analyzer_dictionary")) source(file.path("scripts", paste0(f, ".R")))
+  for (f in c("release_text", "export", "r_code", "release_tests", "data_scripts", "analyze",
+              "dictionary", "analyzer_dictionary")) source(file.path("scripts", paste0(f, ".R")))
   args <- commandArgs(trailingOnly = TRUE)
   out <- if (length(args) >= 1L) args[1L] else "out"
   summary_path <- Sys.getenv("GITHUB_STEP_SUMMARY")

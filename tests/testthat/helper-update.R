@@ -16,10 +16,11 @@ FAKE_AUTHORS <- c(
 # dataset of the version it maps to. `offers` maps a version to names its packages offer
 # that are no function of their R code, such as a primitive. `commits` is how many commits trunk has,
 # `subjects` their first lines and `accounts_of` their accounts. `core` maps a version to the members of
-# R Core in its doc/AUTHORS. `corrections`, `left_out`, `core_lists` and `extra_releases` stand for the
+# R Core in its doc/AUTHORS, and `files` to more files in its tarball, such as tests. `line_rules` stands
+# for the rules that lines are counted by. `corrections`, `left_out`, `core_lists` and `extra_releases` stand for the
 # files in data/. r-hub lists every release but those in `not_in_rhub`. The tarballs are kept until the
 # test of `env` ends.
-# `downloaded()` lists the tarballs asked for so far, `since()` the since_date each
+# `downloaded()` lists the tarballs asked for so far, `rested()` counts the waits between two downloads, `since()` the since_date each
 # commits() call was given, `majors()` the major versions whose folders were asked for.
 fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = character(),
                     commits = 0L, exports = list(), no_namespace = character(),
@@ -28,12 +29,14 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                     subjects = "fix", accounts_of = "ripley", core = list(),
                     corrections = fake_corrections(), left_out = character(), core_lists = fake_core_lists(),
                     not_in_rhub = character(), extra_releases = fake_extra_releases(),
+                    files = list(), line_rules = "the rules",
                     env = parent.frame()) {
   dir <- withr::local_tempdir(.local_envir = env)
   log <- new.env()
   log$files <- character()
   log$since <- list()
   log$paused <- integer()
+  log$rested <- 0L
   shipped <- function(version) setdiff(packages, without[[version]])
   listing <- data.frame(r_version = releases, tarball = paste0("R-", releases, ".tar.gz"),
                         recommended_tarball = NA_character_, stringsAsFactors = FALSE)
@@ -54,7 +57,7 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
       if (version %in% download_fails || tries <= sum(flaky[names(flaky) == version])) {
         stop("the download failed")
       }
-      path <- make_r_tarball(dir, version, union("base", shipped(version)), core = core[[version]])
+      path <- make_r_tarball(dir, version, union("base", shipped(version)), core = core[[version]], files = files[[version]])
       if (version %in% damaged) {
         writeBin(readBin(path, "raw", file.size(path) %/% 2), path)
       }
@@ -62,6 +65,9 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
     },
     pause = function(n) log$paused <- c(log$paused, n),
     paused = function() log$paused,
+    rest = function() log$rested <- log$rested + 1L,
+    rested = function() log$rested,
+    line_rules = function() line_rules,
     authors_text = function() FAKE_AUTHORS,
     accounts = function() data.frame(account = c("ripley", "alice", "root"),
                                      name = c("Brian Ripley", "Alice Smith", NA), shared = c(0L, 0L, 1L)),
@@ -75,7 +81,10 @@ fake_io <- function(releases, packages = c("base", "stats"), analyzer_fails = ch
                                 account = rep_len(accounts_of, length(i)), subject = rep_len(subjects, length(i)),
                                 stringsAsFactors = FALSE),
            touched = data.frame(revision = i, package = rep("stats", length(i)),
-                                stringsAsFactors = FALSE))
+                                stringsAsFactors = FALSE),
+           lines = data.frame(revision = rep(i, 2L), kind = rep(c("r", "help"), each = length(i)),
+                              files = rep(1L, 2L * length(i)), added = rep(2:1, each = length(i)),
+                              deleted = rep(1:0, each = length(i))))
     },
     analyzer = function(path, r_version, released = NA) {
       if (r_version %in% analyzer_fails) stop("cannot read this release")
@@ -141,6 +150,9 @@ query <- function(out, sql) {
   on.exit(DBI::dbDisconnect(con))
   DBI::dbGetQuery(con, sql)
 }
+
+# Some rows of a table, numbered anew as a query numbers them.
+rows_of <- function(df, i) `rownames<-`(df[i, , drop = FALSE], NULL)
 
 api_history <- function(out) {
   query(out, "SELECT version, n_exports, exports_added, exports_removed

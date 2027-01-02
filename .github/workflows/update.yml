@@ -1,5 +1,8 @@
 name: Update r-base
 
+# A run that publishes nothing says so in its name, and the guard below does not take it for a day's work.
+run-name: ${{ (github.ref != 'refs/heads/main' || inputs.publish == 'no') && 'Trial, nothing published' || 'Update r-base' }}
+
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -10,13 +13,20 @@ on:
         required: false
         type: string
         default: ""
+      publish:
+        description: "Publish the result. 'on main' publishes nothing from any other branch, and 'no' nothing at all. What is not published is kept with the run for three days."
+        required: false
+        type: choice
+        options: ["on main", "no"]
+        default: "on main"
 
 permissions:
   contents: write
   actions: read
 
+# A run from another branch publishes nothing, so it need not wait for one from main, nor hold it up.
 concurrency:
-  group: r-base-update
+  group: r-base-update-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -61,8 +71,8 @@ jobs:
           since=$(date -u -d "-$WITHIN_MIN minutes" +%Y-%m-%dT%H:%M:%SZ)
           ONTIME=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow update.yml \
                      --event workflow_dispatch --created ">=$since" --limit 50 \
-                     --json databaseId,status,conclusion \
-                     --jq "[.[] | select(.databaseId != $SELF) | select(.status != \"completed\" or .conclusion == \"success\")] | length" \
+                     --json databaseId,status,conclusion,displayTitle \
+                     --jq "[.[] | select(.databaseId != $SELF) | select(.displayTitle | startswith(\"Trial\") | not) | select(.status != \"completed\" or .conclusion == \"success\")] | length" \
                      2>/dev/null) || ONTIME=""
           case "$ONTIME" in
             ''|*[!0-9]*) decide true "Could not read the run history, so it runs rather than risk the slot." ;;
@@ -129,7 +139,8 @@ jobs:
 
       # REREAD goes through the environment, never into the script's text. update.R stops
       # on anything in it that is not a listed release, and when it cannot read one of them
-      # again. The next step then does not run: it has no `if:`, and must not get one.
+      # again. The next steps then do not run: each `if:` there says only which branch and
+      # which input, so it holds only after success, and must not say more.
       - name: Build r-base.db
         env:
           REREAD: ${{ inputs.reread }}
@@ -141,10 +152,20 @@ jobs:
       # published one, uploads each file under a temporary name, checks it, deletes the
       # old asset and renames the upload.
       - name: Publish to the "current" release
+        if: github.ref == 'refs/heads/main' && inputs.publish != 'no'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: Rscript scripts/publish.R out
+
+      # A trial leaves its files to be looked at. Nothing reads them but a person.
+      - name: Keep the result of a trial
+        if: github.ref != 'refs/heads/main' || inputs.publish == 'no'
+        uses: actions/upload-artifact@v7
+        with:
+          name: trial
+          path: out
+          retention-days: 3
 
   keepalive:
     # GitHub disables a public repository's scheduled workflows after 60 days

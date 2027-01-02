@@ -54,8 +54,9 @@ parse_r_code <- function(text) {
 # code computes and not which names it assigns. NULL when it stopped at something else.
 .break_comparison <- function(text, message) {
   at <- as.integer(regmatches(message, regexec("^<text>:([0-9]+):([0-9]+):", message))[[1L]][-1L])
-  if (length(at) != 2L) return(NULL)
   lines <- strsplit(text, "\n", fixed = TRUE)[[1L]]
+  # At the end of code that is not finished, it stops after the last line.
+  if (length(at) != 2L || at[1L] > length(lines)) return(NULL)
   rest <- substring(lines[at[1L]], at[2L])
   sum <- sub("^(==|!=|<=|>=|<|>)", "+", rest)
   if (sum == rest) return(NULL)

@@ -13,6 +13,13 @@ run_lines <- function(lines) {
   }))
 }
 
+# The lines of one job of a workflow.
+job_lines <- function(yml, job) {
+  starts <- grep("^  [a-z]+:$", yml)
+  from <- which(yml == paste0("  ", job, ":"))
+  yml[from:(min(starts[starts > from], length(yml) + 1L) - 1L)]
+}
+
 test_that("the releases to read again reach the script as an environment variable only", {
   yml <- workflow("update.yml")
   uses <- grep("reread", yml, value = TRUE, ignore.case = TRUE)
@@ -49,6 +56,29 @@ test_that("the test workflow can only read, and ends", {
   expect_match(yml, "^    timeout-minutes: [0-9]+$", all = FALSE)
 })
 
+PUBLISHES <- "if: github.ref == 'refs/heads/main' && inputs.publish != 'no'"
+TRIAL <- "if: github.ref != 'refs/heads/main' || inputs.publish == 'no'"
+
+test_that("only a run from main publishes, and not when it is told not to", {
+  yml <- workflow("update.yml")
+  # A scheduled run has no inputs, so what it compares is empty, and it publishes.
+  at <- grep("run: Rscript scripts/publish.R out", yml, fixed = TRUE)
+  expect_length(at, 1L)
+  step <- yml[max(grep("^      - ", yml[seq_len(at)])):at]
+  expect_identical(trimws(step[2L]), PUBLISHES)
+  # A trial keeps its files, is named as one, and the guard looks past it.
+  kept <- grep(TRIAL, yml, fixed = TRUE)
+  expect_match(yml[kept + 1L], "uses: actions/upload-artifact@")
+  name <- grep("^run-name: ", yml, value = TRUE)
+  expect_match(name, sub("^if: ", "", TRIAL), fixed = TRUE)
+  expect_match(name, "&& 'Trial, ", fixed = TRUE)
+  expect_match(yml, 'displayTitle | startswith(\\"Trial\\") | not', fixed = TRUE, all = FALSE)
+  # A trial from another branch does not take the place of a run from main that waits.
+  expect_true("  group: r-base-update-${{ github.ref }}" %in% yml)
+  # The timestamp that keeps the schedule alive is for main too.
+  expect_match(job_lines(yml, "keepalive"), "^    if: github.ref == 'refs/heads/main' && ", all = FALSE)
+})
+
 test_that("a step that fails stops the update job, so nothing is published after a failed build", {
   yml <- workflow("update.yml")
   job <- yml[which(yml == "  update:"):(which(yml == "  keepalive:") - 1L)]
@@ -60,8 +90,9 @@ test_that("a step that fails stops the update job, so nothing is published after
   expect_identical(c(length(build), length(publish)), c(1L, 1L))
   expect_identical(at("scripts/prior.R"), build - 1L)
   expect_identical(publish, build + 1L)
-  # Without an `if:` a step runs only after success, and nothing makes a failure pass.
-  expect_length(grep("^ *(- )?(if|continue-on-error):", unlist(steps), value = TRUE), 0L)
+  # Without a word such as always() or failure() in its `if:` a step runs only after success. The two
+  # here say only from which branch and with which input, and nothing makes a failure pass.
+  expect_identical(trimws(grep("^ *(- )?if:", unlist(steps), value = TRUE)), c(PUBLISHES, TRIAL))
   expect_length(grep("continue-on-error", yml), 0L)
 })
 
@@ -76,13 +107,6 @@ test_that("update.R sources every script but the workflow's other two steps", {
   scripts <- sub("[.]R$", "", list.files(test_path("..", "..", "scripts"), pattern = "[.]R$"))
   expect_setequal(sourced, setdiff(scripts, c("update", "prior", "publish")))
 })
-
-# The lines of one job of a workflow.
-job_lines <- function(yml, job) {
-  starts <- grep("^  [a-z]+:$", yml)
-  from <- which(yml == paste0("  ", job, ":"))
-  yml[from:(min(starts[starts > from], length(yml) + 1L) - 1L)]
-}
 
 test_that("the job that runs R's data scripts leaves no token on the disk, and needs none", {
   job <- job_lines(workflow("update.yml"), "update")

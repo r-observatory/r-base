@@ -1,5 +1,5 @@
-# R's commit history, read from the GitHub mirror of its Subversion trunk, and
-# which base packages each commit touched.
+# R's commit history, read from the GitHub mirror of its Subversion trunk, which
+# base packages each commit touched, and how many lines it changed.
 
 LOG_FORMAT <- "--format=%x1e%H%x1f%an%x1f%aI%x1f%s%x1f%b"
 
@@ -60,21 +60,22 @@ git_lines <- function(args) {
   lines
 }
 
-# Clone the mirror without file contents (every commit and author, no blobs
-# until a path is asked for), read its log, and delete the clone.
+# Clone the mirror, read its log, count the lines (commit_lines.R), and delete the clone.
+# All of the history is about 400 MB, and the last week, which the daily run reads, 25 MB.
 #
 # The log is trunk as svn has it: --first-parent leaves out the commits made on
 # branches, and --diff-merges=first-parent shows a merge as its changes to trunk,
 # which is what git-svn's merge commit of an svn merge to trunk is. --no-renames
-# lists both the old and the new path of a moved file.
+# lists both the old and the new path of a moved file. The lines have a log of their own,
+# because what git lists as changed there depends on how it is told to compare the files.
 #
 # With since_date the clone is shallow, and its oldest commits are grafted roots
 # whose whole tree git lists as added. Those are skipped, as is any commit
 # authored before since_date.
-read_commits <- function(repo_url = "https://github.com/wch/r-source", since_date = NULL) {
+read_commits <- function(repo_url = "https://github.com/wch/r-source", since_date = NULL, kinds = line_kinds()) {
   dir <- tempfile("r-source-")
   on.exit(unlink(dir, recursive = TRUE), add = TRUE)
-  args <- c("clone", "--quiet", "--filter=blob:none", "--single-branch", "--branch", "trunk",
+  args <- c("clone", "--quiet", "--single-branch", "--branch", "trunk",
             if (!is.null(since_date)) paste0("--shallow-since=", since_date), repo_url, dir)
   status <- system2("git", args)
   if (status != 0) stop("git clone of ", repo_url, " failed (status ", status, ")")
@@ -90,6 +91,7 @@ read_commits <- function(repo_url = "https://github.com/wch/r-source", since_dat
     rownames(out$commits) <- NULL
     rownames(out$touched) <- NULL
   }
+  out$lines <- count_commit_lines(dir, out$commits, kinds)
   out
 }
 
