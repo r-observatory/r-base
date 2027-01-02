@@ -4,7 +4,8 @@ KINDS <- line_kinds(test_path("..", "..", "data", "line-kinds.tsv"))
 
 test_that("each rule has a file that it decides, and says why", {
   expect_named(KINDS, c("kind", "files", "example", "why"))
-  expect_setequal(KINDS$kind, c("r", "compiled", "tests", "help", "bundled", "generated", "translations", "other"))
+  expect_setequal(KINDS$kind, c("r", "compiled", "tests", "saved", "help", "bundled", "generated", "translations",
+                               "other"))
   expect_true(all(nzchar(KINDS$example) & nzchar(KINDS$why)))
   expect_false(anyDuplicated(KINDS$files) > 0L)
   for (i in seq_len(nrow(KINDS))) {
@@ -14,6 +15,16 @@ test_that("each rule has a file that it decides, and says why", {
   # The last one takes what is left.
   expect_identical(KINDS$files[nrow(KINDS)], "")
   expect_identical(KINDS$kind[nrow(KINDS)], "other")
+})
+
+test_that("the README and the dictionary say what each kind is", {
+  readme <- readLines(test_path("..", "..", "README.md"))
+  section <- readme[seq(which(readme == "### Lines by commit"), which(readme == "### Tests of a release"))]
+  listed <- sub("^\\| `([a-z]+)` \\|.*", "\\1", grep("^\\| `[a-z]+` \\|", section, value = TRUE))
+  expect_setequal(listed, KINDS$kind)
+  dictionary <- utils::read.csv(test_path("..", "..", "dictionary.csv"))
+  text <- dictionary$description[dictionary$table_name == "rbase_commit_lines" & dictionary$column_name == "kind"]
+  for (kind in KINDS$kind) expect_match(text, paste0(" ", kind, ": "), fixed = TRUE)
 })
 
 test_that("no rule names a person", {
@@ -43,16 +54,20 @@ test_that("files have the kind of the place they were in, in every period", {
                 "src/library/Recommended/MASS.tgz", "share/licenses/GPL-2", "config.guess",
                 "src/include/valgrind.h", "src/include/memcheck.h", "src/include/vg/valgrind.h",
                 "src/library/stats/src/zeroin.c", "src/library/grDevices/inst/enc/CP1250.enc"),
+    saved = c("tests/reg-tests-2.Rout.save", "tests/Examples/stats-Ex.Rout.save", "tests/reg-plot.pdf.save",
+              "tests/ver20-Ex.R.save", "tests/testit.html.save", "src/library/stats/tests/nls.Rout.save",
+              "src/library/tools/tests/bibtools.html.save", "src/library/grDevices/tests/ref/PS-encoding.ps",
+              "src/library/grDevices/tests/ref-macOS/PDF-encoding.pdf"),
     generated = c("configure", "src/include/config.h.in", "src/main/gram.c", "src/library/tools/src/gramRd.c",
-                  "tests/reg-tests-2.Rout.save", "src/library/grDevices/tests/ref/PS-encoding.ps",
-                  "src/library/stats/tests/nls.Rout.save", "BUGS", "date-stamp", "acinclude.m4",
-                  "src/library/compiler/R/cmp.R", "FAQ", "doc/html/resources.html",
-                  "share/texmf/bibtex/bib/RJournal.bib"),
+                  "BUGS", "date-stamp", "acinclude.m4", "src/library/compiler/R/cmp.R", "doc/html/faq.html",
+                  "doc/html/resources.html", "share/texmf/bibtex/bib/RJournal.bib", "src/library/base/R/windows.sav",
+                  "src/modules/X11/rlogo_icon.h", "doc/manual/images/hist.eps"),
     translations = c("src/library/base/po/de.po", "po/R.pot", "src/library/translations/inst/de/LC_MESSAGES/R.mo"),
     other = c("src/main/Makefile.in", "Makefile.in", "src/library/stats/NAMESPACE", "src/scripts/check.in",
               "src/library/datasets/data/iris.R", "configure.ac", "README", "src/library/base/DESCRIPTION.in",
               "src/macintosh/cwpro/R.mcp.hqx", "etc/gnome-interface.glade",
-              "src/modules/aqua/Contents/Resources/main.nib/objects.xib"))
+              "src/modules/aqua/Contents/Resources/main.nib/objects.xib", "FAQ", "src/main/rlocale_data.h",
+              "src/main/rlocale_tolower.h"))
   for (kind in names(places)) {
     got <- file_kind(places[[kind]], KINDS)
     expect_identical(got, rep(kind, length(got)), label = paste(places[[kind]][got != kind], collapse = ", "))

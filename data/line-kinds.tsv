@@ -26,10 +26,12 @@ bundled	(^|/)(config\.(guess|rpath|sub)|install-sh|ltconfig|ltmain\.sh|mdate-sh|
 generated	(^|/)configure$|^ac(include|local)\.m4$|^src/include/(config\.h|stamp-h)\.in$|^src/library/methods/confDESCRIPTION$	configure	What Autoconf and its companions write, and the file that joined the macros of m4 for them.
 generated	(^|/)gram(Rd|Latex)?\.c$	src/main/gram.c	The parsers that Bison writes. People write gram.y, gramRd.y and gramLatex.y.
 generated	^src/library/compiler/R/cmp\.R$	src/library/compiler/R/cmp.R	The compiler, which a program takes out of noweb/compiler.nw. People write that file.
-generated	^src/main/rlocale_[a-z]+\.h$|^src/modules/X11/rlogo_icon\.h$	src/main/rlocale_data.h	Tables made from those of Unicode, and a picture as C code.
-generated	\.(save|sav)$|^src/library/[^/]+/tests/ref[^/]*/	tests/reg-tests-2.Rout.save	What tests printed and drew, kept to compare with.
+generated	^src/modules/X11/rlogo_icon\.h$	src/modules/X11/rlogo_icon.h	A picture as C code.
+other	^src/main/rlocale_[a-z]+\.h$	src/main/rlocale_data.h	Tables of Unicode's characters. They came from elsewhere, and people correct them by hand.
+saved	^(src/library/[^/]+/)?tests/.*\.save$|^src/library/[^/]+/tests/ref[^/]*/	tests/reg-tests-2.Rout.save	What tests printed and drew. Somebody looks at each difference before it is saved.
+generated	^src/library/base/R/windows\.sav$	src/library/base/R/windows.sav	No output of tests, although it ends in .sav: old R code for Windows, kept under another name.
 generated	\.(eps|ps)$	doc/manual/images/hist.eps	Plots that a program saved as text.
-generated	^FAQ$|^doc/html/(NEWS[^/]*|R-admin|faq|resources)\.html$|^doc/html/search/index\.txt$|(^|/)(rw-FAQ|RMacOSX-FAQ)\.html$|^src/gnuwin32/rw-faq$	doc/html/NEWS.2.html	Manuals and lists of changes made into text or HTML.
+generated	^doc/html/(NEWS[^/]*|R-admin|faq|resources)\.html$|^doc/html/search/index\.txt$|(^|/)(rw-FAQ|RMacOSX-FAQ)\.html$|^src/gnuwin32/rw-faq$	doc/html/NEWS.2.html	Manuals and lists of changes made into text or HTML.
 tests	^(src/library/[^/]+/)?tests/	tests/reg-tests-1e.R	R's own tests and those of its packages, with their data.
 r	^src/library/compiler/noweb/compiler\.nw$	src/library/compiler/noweb/compiler.nw	The compiler with its explanation in one file, as people write it.
 help	\.(Rd|Rnw|Snw|Rnw-[a-z]+|nw|texi)$|^src/library/[^/]+/(man|vignettes|inst/doc)/|^doc/manual/|^Attic/mansrc/	src/library/stats/man/lm.Rd	Help pages, vignettes and manuals.

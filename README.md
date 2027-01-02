@@ -430,6 +430,18 @@ The job summary names an account that commits and is not in the file. Add a line
 was changed is one deleted and one added. Binary files have no lines. The log is the one that the
 commits come from, R's trunk without the commits made on branches.
 
+| Kind | What is in it |
+|---|---|
+| `r` | R code of R's packages |
+| `compiled` | C, C++, Fortran and Objective-C, with their headers |
+| `tests` | R's own tests |
+| `saved` | what the tests printed and drew, kept to compare with |
+| `help` | help pages, manuals and lists of changes |
+| `bundled` | code and texts of other projects that R carries, such as zlib and LAPACK |
+| `generated` | what programs wrote, such as `configure` |
+| `translations` | messages in other languages |
+| `other` | all else, such as makefiles and scripts |
+
 `data/line-kinds.tsv` says what kind a file is. Each line is a rule: the kind, a regular expression for
 the path, a file it decides, and why. The first rule that fits decides, so the order matters. The kind
 is that of the path after the commit. The places of `bundled` come from `doc/COPYRIGHTS` and its
@@ -445,9 +457,15 @@ Windows and project files that somebody made in another program and saved are `o
 has nothing else that they come from. So is the `config.h` for Windows `compiled`: it is changed by hand,
 since `configure` does not run there.
 
-A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and `FAQ`
-was the only copy of its text in R's source until December 1999. Of the 109 commits to `RJournal.bib`, a
-nightly program made 95. All three are `generated` throughout.
+`saved` is what R's tests printed and drew, kept to compare with. R writes these lines, so they belong to
+no kind that people write. But somebody looks at each difference before it is saved, so a commit that
+changes only such files is work all the same. To leave out the commits in which only programs wrote, leave
+out those whose rows are all `generated`, and keep those without a row.
+
+A path can't say when a file changed hands. `acinclude.m4` was written by hand until May 2001, and a
+nightly program made 95 of the 109 commits to `RJournal.bib`. Both are `generated` throughout. `FAQ` is
+`other`: a program makes it from `R-FAQ.texi`, but until December 1999 it was the only copy of its text in
+R's source.
 
 Much of R's history is files that moved and code that was laid out anew. Three rules keep that out:
 
